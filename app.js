@@ -786,12 +786,14 @@
           <form id="account-form" data-mode="${mode}"><label class="field">邮箱<input name="email" type="email" autocomplete="email" value="${safe(email)}" required></label>${password}
           <div class="account-actions"><button class="button primary" type="submit">${mode === 'reset' ? '发送重置邮件' : title}</button>
           ${mode === 'login' ? '<button class="text-button" type="button" data-action="account-register">注册账号</button><button class="text-button" type="button" data-action="account-reset">忘记密码</button>' : '<button class="text-button" type="button" data-action="account">返回登录</button>'}</div></form>
-          <p id="account-feedback" class="account-feedback" role="status">${safe(notice)}</p>`);
+          <p id="account-feedback" class="account-feedback" role="status">${safe(notice)}</p>
+          <a class="account-email-link" href="email-action.html">邮件链接打不开？</a>`);
         return;
       }
       openDialog('我的账号', `<p class="account-email">${safe(user.email)}</p><p class="dialog-copy">${user.emailVerified ? '已验证邮箱。点击同步，将本机词书和进度与你账号里的记录合并。' : '请先打开验证邮件。完成后回来查看验证状态。'}</p>
         <div class="account-actions">${user.emailVerified ? '<button class="button primary" data-action="account-sync">合并并同步</button>' : '<button class="button primary" data-action="account-refresh">查看验证状态</button><button class="text-button" data-action="account-resend">重发验证邮件</button>'}
-        <button class="button outline" data-action="account-logout">退出登录</button></div><p id="account-feedback" class="account-feedback" role="status">${safe(notice)}</p>`);
+        <button class="button outline" data-action="account-logout">退出登录</button></div><p id="account-feedback" class="account-feedback" role="status">${safe(notice)}</p>
+        ${user.emailVerified ? '' : '<a class="account-email-link" href="email-action.html">邮件链接打不开？</a>'}`);
     } catch (error) {
       if (dialog.open && loading.isConnected) loading.textContent = account.message(error);
     }

@@ -4,11 +4,15 @@
   const sdkUrl = 'https://www.gstatic.com/firebasejs/13.4.0/';
   const title = document.getElementById('email-action-title');
   const status = document.getElementById('email-action-status');
+  const linkForm = document.getElementById('email-link-form');
+  const linkField = document.getElementById('email-link');
+  const linkSubmit = linkForm.querySelector('button');
   const form = document.getElementById('email-action-form');
   const passwordField = document.getElementById('email-action-password-field');
   const password = document.getElementById('email-action-password');
   const submit = document.getElementById('email-action-submit');
-  const code = new URLSearchParams(location.search).get('oobCode');
+  const config = window.wordLabFirebaseConfig;
+  let connection;
   const operations = {
     VERIFY_EMAIL: {
       title:'验证邮箱', prompt:'确认后即可在词屿开启云同步。', button:'确认验证',
@@ -32,6 +36,7 @@
     const expired = ['auth/expired-action-code', 'auth/invalid-action-code', 'auth/user-not-found'].includes(error?.code);
     if (expired) {
       form.hidden = true;
+      linkForm.hidden = false;
       status.textContent = '链接已过期、已使用或无效。请返回词屿，重发验证邮件或重新申请重置密码。';
     } else if (error?.code === 'auth/weak-password' || error?.code === 'auth/password-does-not-meet-requirements') {
       status.textContent = '请设置符合要求的新密码，至少 6 位。';
@@ -42,20 +47,20 @@
     }
   }
 
-  async function prepare() {
-    if (!code) {
-      status.textContent = '此链接不完整。请从邮件中打开完整链接，或返回词屿重新发送邮件。';
-      return;
-    }
-
-    status.textContent = '正在检查邮件链接…';
+  async function connect() {
     const [core, identity] = await Promise.all(['app', 'auth'].map(name => import(`${sdkUrl}firebase-${name}.js`)));
-    const {emulator, ...config} = window.wordLabFirebaseConfig;
-    const auth = identity.initializeAuth(core.initializeApp(config), {persistence:identity.inMemoryPersistence});
+    const {emulator, ...appConfig} = config;
+    const auth = identity.initializeAuth(core.initializeApp(appConfig), {persistence:identity.inMemoryPersistence});
     if (emulator && ['localhost', '127.0.0.1'].includes(location.hostname)) {
       identity.connectAuthEmulator(auth, 'http://127.0.0.1:9099', {disableWarnings:true});
     }
+    return {identity, auth};
+  }
 
+  async function prepare(code) {
+    status.textContent = '正在检查邮件链接…';
+    connection ??= connect().catch(error => { connection = null; throw error; });
+    const {identity, auth} = await connection;
     const {operation} = await identity.checkActionCode(auth, code);
     if (!Object.hasOwn(operations, operation)) {
       status.textContent = '词屿暂不支持此邮件操作。请返回词屿重新申请。';
@@ -64,6 +69,8 @@
 
     const details = operations[operation];
     const resetPassword = operation === 'PASSWORD_RESET';
+    linkForm.reset();
+    linkForm.hidden = true;
     title.textContent = details.title;
     status.textContent = details.prompt;
     submit.textContent = details.button;
@@ -71,7 +78,7 @@
     password.disabled = !resetPassword;
     form.hidden = false;
 
-    form.addEventListener('submit', async event => {
+    form.onsubmit = async event => {
       event.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
@@ -91,8 +98,44 @@
       } finally {
         submit.disabled = false;
       }
-    });
+    };
   }
 
-  prepare().catch(showError);
+  linkForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (linkSubmit.disabled) return;
+    let link;
+    try { link = new URL(linkField.value.trim()); }
+    catch {
+      status.textContent = '请粘贴以 https:// 开头的完整邮件链接。';
+      return;
+    }
+    const isFirebaseAction = link.protocol === 'https:' && link.pathname === '/__/auth/action' &&
+      [config?.authDomain, `${config?.projectId}.web.app`].includes(link.host);
+    const isCiyuAction = link.origin === location.origin && link.pathname === location.pathname;
+    const code = (isFirebaseAction || isCiyuAction) && link.searchParams.get('oobCode');
+    if (!code) {
+      status.textContent = '请复制词屿验证邮件或重置密码邮件里的完整链接。';
+      return;
+    }
+    linkSubmit.disabled = true;
+    try {
+      await prepare(code);
+    } catch (error) {
+      showError(error);
+    } finally {
+      linkSubmit.disabled = false;
+    }
+  });
+
+  const code = new URLSearchParams(location.search).get('oobCode');
+  if (code) {
+    prepare(code).catch(error => {
+      linkForm.hidden = false;
+      showError(error);
+    });
+  } else {
+    status.textContent = '邮件里的链接打不开时，复制完整链接并粘贴到这里。';
+    linkForm.hidden = false;
+  }
 })();
