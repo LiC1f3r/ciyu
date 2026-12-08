@@ -1,0 +1,1 @@
+window.wordLabFirebaseConfig = {"apiKey":"AIzaSyDDOLqRWyYLDSHoom5u6CEevkWHC4lLzIk","authDomain":"ciyu-wordlab-lic1f3r.firebaseapp.com","projectId":"ciyu-wordlab-lic1f3r","appId":"1:820227036936:web:8b8de355d2469b6c7fbebd"};

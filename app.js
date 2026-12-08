@@ -26,6 +26,8 @@
   const toast = document.querySelector('#toast');
   const storageKey = 'ciyu-progress-v1';
   const backup = window.wordLabBackup;
+  const account = window.wordLabAccount;
+  const accountButton = document.querySelector('#account-button');
   const toeflKeys = new Set(window.wordLabToeflKeys);
   const dailyReview = window.wordLabReview;
   const reviewReasons = {yesterday:'昨日背诵', retry:'延续错词', missed:'漏做补复习'};
@@ -769,6 +771,70 @@
     finally { button.disabled = false; }
   }
 
+  async function openAccount(mode = 'login', notice = '', email = '') {
+    if (!window.wordLabFirebaseConfig) return;
+    openDialog('邮箱账号', '<p class="dialog-copy" id="account-loading" role="status">正在连接账号服务…</p>');
+    const loading = dialog.querySelector('#account-loading');
+    try {
+      const user = await account.user();
+      if (!dialog.open || !loading.isConnected) return;
+      accountButton.textContent = user ? '我的账号' : '邮箱登录';
+      if (!user) {
+        const title = {login:'邮箱登录', register:'注册账号', reset:'重置密码'}[mode];
+        const password = mode === 'reset' ? '' : `<label class="field">密码<input name="password" type="password" autocomplete="${mode === 'register' ? 'new-password' : 'current-password'}" ${mode === 'register' ? 'minlength="6"' : ''} required></label>`;
+        openDialog(title, `<p class="dialog-copy">用邮箱跨设备访问词书与进度。也可以继续在本机背词。</p>
+          <form id="account-form" data-mode="${mode}"><label class="field">邮箱<input name="email" type="email" autocomplete="email" value="${safe(email)}" required></label>${password}
+          <div class="account-actions"><button class="button primary" type="submit">${mode === 'reset' ? '发送重置邮件' : title}</button>
+          ${mode === 'login' ? '<button class="text-button" type="button" data-action="account-register">注册账号</button><button class="text-button" type="button" data-action="account-reset">忘记密码</button>' : '<button class="text-button" type="button" data-action="account">返回登录</button>'}</div></form>
+          <p id="account-feedback" class="account-feedback" role="status">${safe(notice)}</p>`);
+        return;
+      }
+      openDialog('我的账号', `<p class="account-email">${safe(user.email)}</p><p class="dialog-copy">${user.emailVerified ? '已验证邮箱。点击同步，将本机词书和进度与你账号里的记录合并。' : '请先打开验证邮件。完成后回来查看验证状态。'}</p>
+        <div class="account-actions">${user.emailVerified ? '<button class="button primary" data-action="account-sync">合并并同步</button>' : '<button class="button primary" data-action="account-refresh">查看验证状态</button><button class="text-button" data-action="account-resend">重发验证邮件</button>'}
+        <button class="button outline" data-action="account-logout">退出登录</button></div><p id="account-feedback" class="account-feedback" role="status">${safe(notice)}</p>`);
+    } catch (error) {
+      if (dialog.open && loading.isConnected) loading.textContent = account.message(error);
+    }
+  }
+
+  async function accountOperation(action, controls, email = '', password = '') {
+    const feedback = dialog.querySelector('#account-feedback');
+    if (!feedback || feedback.getAttribute('aria-busy') === 'true') return;
+    for (const control of controls) control.disabled = true;
+    feedback.setAttribute('aria-busy', 'true');
+    feedback.textContent = action === 'sync' ? '正在合并并同步记录…' : '正在处理…';
+    let notice = '';
+    try {
+      switch (action) {
+        case 'login': await account.logIn(email, password); break;
+        case 'register': await account.register(email, password); notice = '验证邮件已发送。'; break;
+        case 'reset': await account.reset(email); notice = '如果邮箱已注册，你会收到重置邮件。'; break;
+        case 'resend': await account.resend(); notice = '已重新发送验证邮件。'; break;
+        case 'refresh': await account.refresh(); break;
+        case 'logout': await account.logOut(); notice = '已退出登录。'; break;
+        case 'sync': {
+          const user = await account.user();
+          const merged = await account.sync(backup.parse(await snapshot()), user?.uid);
+          if ((await account.user())?.uid !== user.uid) throw new Error('账号已切换，本机记录仍可继续使用。');
+          await mergeSnapshot(merged);
+          if (!session) renderRoute();
+          notice = '词书和学习进度已同步。';
+          break;
+        }
+      }
+      if (dialog.open && feedback.isConnected) await openAccount(action === 'reset' ? 'reset' : 'login', notice, email);
+    } catch (error) {
+      if (feedback.isConnected) {
+        const message = account.message(error);
+        if (action === 'register' && (await account.user().catch(() => null))) await openAccount('login', message);
+        else feedback.textContent = message;
+      }
+    } finally {
+      if (feedback.isConnected) feedback.removeAttribute('aria-busy');
+      for (const control of controls) if (control.isConnected) control.disabled = false;
+    }
+  }
+
   function openImport() {
     imported = null;
     importRequest++;
@@ -939,6 +1005,12 @@
       case 'backup': openBackup(); break;
       case 'backup-download': downloadBackup(button); break;
       case 'backup-select': dialog.querySelector('#backup-file')?.click(); break;
+      case 'account': openAccount(); break;
+      case 'account-register': openAccount('register'); break;
+      case 'account-reset': openAccount('reset'); break;
+      case 'account-resend': case 'account-refresh': case 'account-sync': case 'account-logout':
+        accountOperation(action.slice(8), dialog.querySelectorAll('.account-actions button'));
+        break;
       case 'goal': openGoal(); break;
       case 'close': dialog.close(); break;
       case 'choose-file': document.querySelector('#book-file').click(); break;
@@ -976,6 +1048,11 @@
   });
 
   document.addEventListener('submit', event => {
+    if (event.target.id === 'account-form') {
+      event.preventDefault();
+      const input = new FormData(event.target);
+      accountOperation(event.target.dataset.mode, event.target.querySelectorAll('button'), String(input.get('email')).trim(), String(input.get('password') ?? ''));
+    }
     if (event.target.id === 'import-form') { event.preventDefault(); saveImportedBook(); }
     if (event.target.id === 'spell-form') { event.preventDefault(); answerSpelling(document.querySelector('#spell-input').value); }
     if (event.target.id === 'plan-form') { event.preventDefault(); savePlan(); }
@@ -1026,6 +1103,7 @@
   }, 60000);
 
   document.querySelectorAll('[data-icon]').forEach(element => { element.innerHTML = icon(element.dataset.icon); });
+  accountButton.hidden = !window.wordLabFirebaseConfig;
   (async () => {
     try { customBooks = await bookStorage('getAll'); }
     catch { alertUser('暂时无法读取个人词书。'); }

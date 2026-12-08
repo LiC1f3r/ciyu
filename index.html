@@ -7,14 +7,16 @@
   <meta name="description" content="用闪卡、拼写和间隔复习背英语单词。内置托福和 SAT 词书，支持导入个人词书。">
   <title>词屿 · 英语单词复习</title>
   <link rel="icon" href="media/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
   <script src="data/counts.js?v=2" defer></script>
   <script src="import.js?v=3" defer></script>
   <script src="practice.js?v=3" defer></script>
   <script src="plan.js?v=3" defer></script>
   <script src="review.js?v=4" defer></script>
   <script src="backup.js?v=5" defer></script>
-  <script src="app.js?v=5" defer></script>
+  <script src="firebase-config.js?v=6" defer></script>
+  <script src="account.js?v=6" defer></script>
+  <script src="app.js?v=6" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -27,7 +29,7 @@
         <a href="#saved" data-nav="saved"><span data-icon="bookmark"></span>生词本</a>
         <a href="#plan" data-nav="plan"><span data-icon="calendar"></span>学习计划</a>
       </nav>
-      <button class="button primary top-import" data-action="import"><span data-icon="upload"></span>导入词书</button>
+      <div class="top-actions"><button class="button outline" id="account-button" data-action="account" hidden>邮箱登录</button><button class="button primary top-import" data-action="import"><span data-icon="upload"></span>导入词书</button></div>
     </div>
   </header>
   <main class="shell main" id="main"><p class="loading" role="status">正在打开词屿…</p></main>

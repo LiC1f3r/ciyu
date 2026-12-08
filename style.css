@@ -31,6 +31,7 @@ svg{display:block;flex:none;width:20px;height:20px}
 .outline{background:white;border-color:#ded7ee;color:var(--ink)}
 .outline:hover:not(:disabled){background:#f6f2ff;border-color:#cdbfee}
 .top-import{justify-self:end}
+.top-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px}
 .main{flex:1;padding-block:38px 28px}
 .page-heading{display:flex;align-items:end;justify-content:space-between;gap:14px;margin-bottom:21px}
 h1{font-size:clamp(1.95rem,4vw,2.58rem);font-weight:800;letter-spacing:-.038em;line-height:1.22}
@@ -99,6 +100,11 @@ h1{font-size:clamp(1.95rem,4vw,2.58rem);font-weight:800;letter-spacing:-.038em;l
 .footer-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px 14px}
 .backup-actions{display:flex;gap:8px;flex-wrap:wrap;margin:13px 0}
 .backup-status{margin-top:12px}
+.account-actions{display:flex;justify-content:flex-start;align-items:center;flex-wrap:wrap;gap:8px 15px;margin-top:16px}
+.account-email{overflow-wrap:anywhere;font-weight:750}
+.account-feedback{margin-top:13px;color:var(--muted);font-size:.89rem}
+@media(max-width:780px){.topbar-inner:has(.top-actions button:not([hidden])+button){grid-template-columns:1fr auto;padding-block:9px 6px}.top-actions{grid-column:2;grid-row:1}.topbar-inner:has(.top-actions button:not([hidden])+button) .main-nav{grid-row:2;grid-column:1/-1;justify-content:center}}
+@media(max-width:570px){.top-actions .button{padding:7px 9px;min-height:39px}}
 .list-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .library-add{width:auto;min-width:min(320px,100%);padding-right:28px}
 .back-link{margin-bottom:17px}
