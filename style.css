@@ -96,6 +96,9 @@ h1{font-size:clamp(1.95rem,4vw,2.58rem);font-weight:800;letter-spacing:-.038em;l
 .footer span{display:inline-flex;align-items:center;gap:6px}
 .footer svg{width:15px;height:15px}
 .footer .text-button{font-size:.81rem;color:var(--muted)}
+.footer-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px 14px}
+.backup-actions{display:flex;gap:8px;flex-wrap:wrap;margin:13px 0}
+.backup-status{margin-top:12px}
 .list-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .library-add{width:auto;min-width:min(320px,100%);padding-right:28px}
 .back-link{margin-bottom:17px}

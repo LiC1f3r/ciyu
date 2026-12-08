@@ -25,6 +25,7 @@
   const dialog = document.querySelector('#dialog');
   const toast = document.querySelector('#toast');
   const storageKey = 'ciyu-progress-v1';
+  const backup = window.wordLabBackup;
   const toeflKeys = new Set(window.wordLabToeflKeys);
   const dailyReview = window.wordLabReview;
   const reviewReasons = {yesterday:'昨日背诵', retry:'延续错词', missed:'漏做补复习'};
@@ -164,6 +165,12 @@
       const key = 'ciyu-books-fallback';
       const books = JSON.parse(localStorage.getItem(key) || '[]');
       if (method === 'getAll') return books;
+      if (method === 'putMany') {
+        const updated = new Map(books.map(book => [book.id, book]));
+        for (const book of value) updated.set(book.id, book);
+        localStorage.setItem(key, JSON.stringify([...updated.values()]));
+        return;
+      }
       const changed = books.filter(book => book.id !== (value.id ?? value));
       if (method === 'put') changed.push(value);
       localStorage.setItem(key, JSON.stringify(changed));
@@ -172,9 +179,11 @@
     return new Promise((resolve, reject) => {
       const transaction = db.transaction('books', method === 'getAll' ? 'readonly' : 'readwrite');
       const store = transaction.objectStore('books');
-      const operation = method === 'getAll' ? store.getAll() : store[method](value);
-      transaction.oncomplete = () => resolve(operation.result);
-      transaction.onabort = transaction.onerror = () => reject(transaction.error ?? operation.error);
+      let operation;
+      if (method === 'putMany') value.forEach(book => store.put(book));
+      else operation = method === 'getAll' ? store.getAll() : store[method](value);
+      transaction.oncomplete = () => resolve(operation?.result);
+      transaction.onabort = transaction.onerror = () => reject(transaction.error ?? operation?.error);
     });
   }
 
@@ -688,6 +697,78 @@
     if (!dialog.open) dialog.showModal();
   }
 
+  async function snapshot() {
+    return backup.create(readState(), await bookStorage('getAll'));
+  }
+
+  async function mergeSnapshot(incoming) {
+    const local = await snapshot();
+    const result = backup.merge(local, incoming);
+    const oldBooks = new Map(local.books.map(book => [book.id, JSON.stringify(book)]));
+    await bookStorage('putMany', result.books.filter(book => oldBooks.get(book.id) !== JSON.stringify(book)));
+    customBooks = await bookStorage('getAll');
+    const saved = changeState(next => Object.assign(next, backup.merge({state:next, books:local.books}, incoming).state));
+    if (!saved) throw new Error('词书已保存，但浏览器空间不足，部分进度待恢复。请保留备份文件。');
+  }
+
+  function openBackup() {
+    openDialog('备份与恢复', `<p class="dialog-copy">把自定义词书、学习进度、复习记录、生词本和计划一起保存成文件。恢复时会合并到当前浏览器。</p>
+      <div class="backup-actions"><button class="button primary" data-action="backup-download">下载备份</button><button class="button outline" data-action="backup-select">选择备份文件</button></div>
+      <input id="backup-file" type="file" accept="application/json,.json" hidden>
+      <p id="backup-result" class="dialog-copy backup-status" role="status" hidden></p>
+      <div id="backup-apply" class="dialog-actions" hidden><button type="button" class="button primary">合并到本机</button></div>`);
+    const file = dialog.querySelector('#backup-file');
+    const status = dialog.querySelector('#backup-result');
+    const actions = dialog.querySelector('#backup-apply');
+    const apply = actions.querySelector('button');
+    let incoming = null;
+    let request = 0;
+    file.addEventListener('change', async () => {
+      const selected = file.files[0];
+      if (!selected) return;
+      const selection = ++request;
+      file.value = '';
+      incoming = null;
+      actions.hidden = true;
+      status.hidden = false;
+      status.textContent = '正在检查备份文件…';
+      try {
+        const parsed = backup.parse(JSON.parse(await selected.text()));
+        if (!status.isConnected || selection !== request) return;
+        incoming = parsed;
+        status.textContent = `可恢复 ${number.format(parsed.books.length)} 本词书、${number.format(Object.keys(parsed.state.records).length)} 条学习记录和 ${number.format(Object.keys(parsed.state.plans).length)} 个计划。`;
+        actions.hidden = false;
+      } catch (error) {
+        if (status.isConnected && selection === request) status.textContent = error instanceof SyntaxError ? '请选用词屿导出的 JSON 备份。' : error.message;
+      }
+    });
+    apply.addEventListener('click', async () => {
+      if (!incoming) return;
+      apply.disabled = true;
+      try {
+        await mergeSnapshot(incoming);
+        if (apply.isConnected && dialog.open) dialog.close();
+        renderRoute();
+        alertUser('已合并词书和学习记录');
+      } catch (error) { status.textContent = error.message; apply.disabled = false; }
+    });
+  }
+
+  async function downloadBackup(button) {
+    button.disabled = true;
+    try {
+      const data = await snapshot();
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data)], {type:'application/json'}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `词屿学习备份-${dateKey()}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      alertUser('学习备份已生成');
+    } catch { alertUser('暂时无法读取本机学习记录。'); }
+    finally { button.disabled = false; }
+  }
+
   function openImport() {
     imported = null;
     importRequest++;
@@ -855,6 +936,9 @@
     switch (action) {
       case 'import': openImport(); break;
       case 'about': openHelp(); break;
+      case 'backup': openBackup(); break;
+      case 'backup-download': downloadBackup(button); break;
+      case 'backup-select': dialog.querySelector('#backup-file')?.click(); break;
       case 'goal': openGoal(); break;
       case 'close': dialog.close(); break;
       case 'choose-file': document.querySelector('#book-file').click(); break;
