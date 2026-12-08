@@ -285,4 +285,26 @@ dialog::backdrop{background:#26174569;backdrop-filter:blur(2px)}
 .review-empty{padding:28px 10px 15px}
 .review-empty p{margin-bottom:0}
 .review-ratings{grid-template-columns:repeat(2,minmax(0,1fr))}
+
+.email-action {
+  width: min(460px, calc(100% - 32px));
+  margin: max(32px, 9vh) auto 32px;
+  padding: clamp(22px, 6vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--white);
+  box-shadow: var(--shadow);
+}
+.email-action h1 { margin-top: 24px; font-size: 1.65rem; }
+.email-action p { margin-top: 8px; color: var(--muted); }
+.email-action form, .email-action > .button { margin-top: 20px; }
+.email-action-password { display: grid; gap: 6px; margin-bottom: 14px; font-weight: 650; }
+.email-action-password input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #ded7ee;
+  border-radius: 11px;
+  font-weight: 400;
+}
+
 @media(max-width:570px){.review-overview,.review-list{padding:15px}.review-breakdown{gap:6px}.review-breakdown li{gap:3px;flex-direction:column;padding:5px 2px;text-align:center;font-size:.77rem}.review-book{display:block;margin-left:0;font-size:.8rem}.review-page .page-heading p{font-size:.89rem}.review-page .date-pill{align-self:start}}
