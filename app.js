@@ -1,0 +1,951 @@
+(() => {
+  'use strict';
+
+  const icons = {
+    brand:'<path d="M12 7C9 4.7 6 4.2 3 5.3v13c3.3-1 6.5-.5 9 2 2.5-2.5 5.7-3 9-2v-13c-3-1.1-6-.6-9 1.7zm0 0v13"/><path d="M17 1.5v6m-3-3h6" stroke="#f5df89"/>',
+    home:'<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-7h6v7"/>',
+    books:'<path d="M3 4h5v16H3zM8 6h5v14H8zM14 5l4.5-1.2L23 19l-4.5 1.2z"/>',
+    upload:'<path d="M12 16V3m-5 5 5-5 5 5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
+    bookmark:'<path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/>',
+    calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+    book:'<path d="M12 5C9 3 6 3 3 4v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1zm0 0v15"/>',
+    layers:'<path d="m12 3 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
+    edit:'<path d="m4 16 12-12a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1zM14 6l4 4"/>',
+    globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a16 16 0 0 1 0 18 16 16 0 0 1 0-18z"/>',
+    cap:'<path d="m2 9 10-5 10 5-10 5zM6 11v5c2.8 2.7 9.2 2.7 12 0v-5m4-2v7"/>',
+    plus:'<path d="M12 5v14M5 12h14"/>', clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    check:'<path d="m5 12 4 4L19 6"/>', target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+    shield:'<path d="m12 3 8 3v6c0 5-5 8-8 9-3-1-8-4-8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+    search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+    sound:'<path d="M3 9v6h4l5 4V5L7 9zm13 0a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/>',
+    cross:'<path d="m6 6 12 12M18 6 6 18"/>', settings:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5" fill="white"/><circle cx="15" cy="17" r="2.5" fill="white"/>'
+  };
+
+  const main = document.querySelector('#main');
+  const dialog = document.querySelector('#dialog');
+  const toast = document.querySelector('#toast');
+  const storageKey = 'ciyu-progress-v1';
+  const toeflKeys = new Set(window.wordLabToeflKeys);
+  const dailyReview = window.wordLabReview;
+  const reviewReasons = {yesterday:'昨日背诵', retry:'延续错词', missed:'漏做补复习'};
+  const decks = [
+    {id:'toefl', name:'托福词汇', icon:'globe', kind:'toefl', category:'精选词书', count:window.wordLabCounts.toefl},
+    {id:'sat', name:'SAT 词汇', icon:'cap', kind:'sat', category:'例句优先', count:window.wordLabCounts.sat}
+  ];
+  const stages = [1, 3, 7, 15, 30, 60];
+  const goalValues = [5, 10, 15, 20, 30, 50];
+  const number = new Intl.NumberFormat('zh-CN');
+  const dayMs = 86400000;
+  const scripts = new Map();
+  const limit = 24;
+  let customBooks = [];
+  let state = readState();
+  let view = {};
+  let session = null;
+  let toastTimeout;
+  let pasteTimeout;
+  let importRequest = 0;
+  let imported = null;
+  window.wordLabDecks = {};
+
+  function icon(name) {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] ?? ''}</svg>`;
+  }
+
+  function safe(value) {
+    return String(value ?? '').replace(/[&<>"']/gu, ch => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch]));
+  }
+
+  function richLabel(name, value) { return `${icon(name)}${value}`; }
+
+  function alertUser(message) {
+    clearTimeout(toastTimeout);
+    toast.textContent = message;
+    toast.hidden = false;
+    toastTimeout = setTimeout(() => { toast.hidden = true; }, 3600);
+  }
+
+  function readState() {
+    const defaults = {active:'toefl', goal:20, records:{}, bookmarks:{}, daily:{}, plans:{}, planBook:null, reviewStarted:null, reviews:{}};
+    try { return {...defaults, ...JSON.parse(localStorage.getItem(storageKey) || '{}')}; }
+    catch { return defaults; }
+  }
+
+  function changeState(change) {
+    const next = readState();
+    change(next);
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); }
+    catch { alertUser('浏览器无法写入学习记录。请检查存储空间后再试。'); return false; }
+    state = next;
+    return true;
+  }
+
+  function dateKey(date = new Date()) {
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(value => String(value).padStart(2, '0')).join('-');
+  }
+
+  function dailyCount() { return Object.keys(state.daily[dateKey()] ?? {}).length; }
+
+  function itemKey(deckId, word) { return `${deckId}:${word[0].toLowerCase()}`; }
+
+  function allBooks() { return [...decks, ...customBooks]; }
+
+  function getBook(id) { return allBooks().find(book => book.id === id); }
+
+  function activeBook() { return getBook(state.active) ?? decks[0]; }
+
+  function spacedReviewItems() {
+    return Object.values(state.records).filter(item => item.due <= Date.now() && getBook(item.deckId)).sort((a, b) => a.due - b.due);
+  }
+
+  function todayReviews() {
+    const agenda = dailyReview.agenda(state, dateKey(), planner);
+    const bookIds = new Set(allBooks().map(book => book.id));
+    return {pending:agenda.pending.filter(item => bookIds.has(item.deckId)), done:agenda.done.filter(item => bookIds.has(item.deckId))};
+  }
+
+  function savedItems() {
+    return Object.values(state.bookmarks).filter(item => getBook(item.deckId)).sort((a, b) => b.added - a.added);
+  }
+
+  function belongsToBook(item, id) {
+    return item.deckId === id && (id !== 'toefl' || toeflKeys.has(item.word[0].toLowerCase()));
+  }
+
+  function bookStats(id) {
+    return {seen:Object.values(state.records).filter(item => belongsToBook(item, id)).length};
+  }
+
+  function loadScript(path) {
+    if (!scripts.has(path)) {
+      scripts.set(path, new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = path;
+        script.onload = resolve;
+        script.onerror = () => { script.remove(); scripts.delete(path); reject(new Error('文件加载失败，请稍后重试。')); };
+        document.head.append(script);
+      }));
+    }
+    return scripts.get(path);
+  }
+
+  async function bookWords(book) {
+    if (book.words) return book.words;
+    if (!window.wordLabDecks[book.id]) await loadScript(`data/${book.id}.js?v=2`);
+    return window.wordLabDecks[book.id];
+  }
+
+  async function resolveReviewWords(items) {
+    const byBook = new Map();
+    return Promise.all(items.map(async item => {
+      if (item.word.length > 1) return item;
+      if (!byBook.has(item.deckId)) {
+        const lookup = bookWords(getBook(item.deckId)).then(words => new Map(words.map(word => [word[0].toLowerCase(), word])));
+        byBook.set(item.deckId, lookup);
+      }
+      const words = await byBook.get(item.deckId);
+      return {...item, word:words.get(item.word[0].toLowerCase()) ?? item.word};
+    }));
+  }
+
+  const database = new Promise((resolve, reject) => {
+    try {
+      const request = indexedDB.open('ciyu-books', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('books', {keyPath:'id'});
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('词书存储被其他标签页占用。'));
+    } catch (error) { reject(error); }
+  }).catch(() => null);
+
+  async function bookStorage(method, value) {
+    const db = await database;
+    if (!db) {
+      const key = 'ciyu-books-fallback';
+      const books = JSON.parse(localStorage.getItem(key) || '[]');
+      if (method === 'getAll') return books;
+      const changed = books.filter(book => book.id !== (value.id ?? value));
+      if (method === 'put') changed.push(value);
+      localStorage.setItem(key, JSON.stringify(changed));
+      return;
+    }
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction('books', method === 'getAll' ? 'readonly' : 'readwrite');
+      const store = transaction.objectStore('books');
+      const operation = method === 'getAll' ? store.getAll() : store[method](value);
+      transaction.oncomplete = () => resolve(operation.result);
+      transaction.onabort = transaction.onerror = () => reject(transaction.error ?? operation.error);
+    });
+  }
+
+  function deckCard(book) {
+    const {seen} = bookStats(book.id);
+    const count = book.count;
+    const percentage = count ? Math.min(seen / count * 100, 100) : 0;
+    return `<article class="deck-card ${book.kind}">
+      <div class="deck-head"><span class="deck-badge ${book.kind}">${icon(book.icon)}</span><div><h3><a class="deck-name" href="#book/${book.id}">${safe(book.name)}</a></h3><p class="deck-type">${safe(book.category)} · ${number.format(count)} 词</p></div></div>
+      <div class="deck-progress progress-track" role="progressbar" aria-label="${safe(book.name)}学习进度" aria-valuenow="${Math.min(seen, count)}" aria-valuemin="0" aria-valuemax="${count}"><span class="progress-fill" style="width:${percentage}%"></span></div>
+      <div class="deck-bottom"><span>已学 ${number.format(seen)} 词</span><button class="text-button" data-action="start" data-id="${book.id}">开始学习</button></div>
+    </article>`;
+  }
+
+  function addCard(extra = '') {
+    return `<button class="add-book ${extra}" data-action="import"><span class="small-icon">${icon('plus')}</span><span><strong>添加自己的词书</strong><small>上传 Word、TXT，或直接粘贴笔记</small></span></button>`;
+  }
+
+  function renderHome() {
+    const book = activeBook();
+    const plan = savedPlanToday(book);
+    const studied = plan?.target ? plan.learned : dailyCount();
+    const target = plan?.target || state.goal;
+    const due = todayReviews().pending.length;
+    const saved = savedItems().length;
+    const progress = Math.min(100, Math.round(studied / target * 100));
+    const date = new Intl.DateTimeFormat('zh-CN', {month:'long', day:'numeric', weekday:'long'}).format(new Date());
+    main.innerHTML = `<div class="page-heading"><h1>今日学习</h1><span class="date-pill">${richLabel('calendar', safe(date))}</span></div>
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-content"><span class="hero-label">${richLabel('book', safe(book.name))}</span>
+          <h2 id="hero-title">今天背单词</h2><p>用图片、例句和发音辨认单词，答错的词会安排复习。</p>
+          <div class="hero-actions"><button class="button primary" data-action="${plan?.left ? 'plan-start' : 'start'}" data-id="${book.id}">${richLabel('layers', plan?.left ? '开始今日新词' : '开始背词')}</button><a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '安排学习计划')}</a></div>
+          <div class="hero-practice">${practiceButtons(book)}</div>
+        </div><div class="hero-visual" aria-hidden="true"><img src="media/flashcards.webp" alt="" width="500" height="350"></div>
+      </section>
+      <div class="dashboard">
+        <section aria-labelledby="shelf-title"><div class="section-heading"><h2 id="shelf-title">我的词书</h2><a class="text-button" href="#library">查看全部</a></div><div class="deck-grid">${decks.map(deckCard).join('')}</div>${addCard()}</section>
+        <section aria-labelledby="progress-title"><div class="section-heading"><h2 id="progress-title">学习进度</h2>${plan?.target ? `<a class="text-button" href="#plan/${book.id}">${richLabel('calendar', '查看日程')}</a>` : `<button class="text-button" data-action="goal">${richLabel('settings', '设定目标')}</button>`}</div>
+          <div class="panel stats-panel"><div class="stats-top"><div class="ring" style="--percent:${progress}%"><span>${progress}%</span></div><div><strong>${plan?.target ? '今日新词' : '今日目标'}</strong><p><span class="number">${studied}</span> / ${target} 词</p></div></div>
+          <div class="stats-row"><span>${richLabel('clock', '今日待复习')}</span><strong>${number.format(due)} 词</strong></div><div class="stats-row"><span>${richLabel('bookmark', '已收藏生词')}</span><strong>${number.format(saved)} 词</strong></div>
+          <a class="button secondary review-link" href="#review">打开每日复习</a></div>
+        </section>
+      </div>`;
+  }
+
+  function renderLibrary() {
+    main.innerHTML = `<div class="page-heading"><div><h1>我的词书</h1><p>${allBooks().length} 本词书</p></div></div><div class="deck-grid list-grid">${allBooks().map(deckCard).join('')}</div>${addCard('library-add')}`;
+  }
+
+  function renderReview() {
+    view.date = dateKey();
+    const {pending, done} = todayReviews();
+    const failed = done.filter(item => item.failed).length;
+    const date = new Intl.DateTimeFormat('zh-CN', {month:'long', day:'numeric', weekday:'long'}).format(new Date());
+    const buckets = {yesterday:0, retry:0, missed:0};
+    for (const item of pending) buckets[item.reason]++;
+    const pages = Math.max(1, Math.ceil(pending.length / limit));
+    view.page = Math.min(view.page, pages - 1);
+    const rows = pending.slice(view.page * limit, (view.page + 1) * limit).map(item => `<li><span><strong lang="en">${safe(item.word[0])}</strong><span class="review-book">${safe(getBook(item.deckId).name)}</span></span><span class="review-reason ${item.reason}">${reviewReasons[item.reason]}</span></li>`);
+    const pagination = pages > 1 ? `<div class="pagination"><span>第 ${view.page + 1} / ${pages} 页 · ${number.format(pending.length)} 词</span><div><button class="button outline" data-action="review-prev" ${view.page === 0 ? 'disabled' : ''}>上一页</button><button class="button outline" data-action="review-next" ${view.page + 1 >= pages ? 'disabled' : ''}>下一页</button></div></div>` : '';
+    main.innerHTML = `<div class="subpage review-page"><div class="page-heading"><div><h1>每日复习</h1><p>昨天背过的词今天复习。答错的词明天再来，直到答对。</p></div><span class="date-pill">${richLabel('calendar', safe(date))}</span></div>
+      <div class="panel review-overview"><div class="review-overview-top"><div><h2>今日复习进度</h2><p>已复习 <strong id="review-done">${number.format(done.length)}</strong> / ${number.format(pending.length + done.length)} 词${failed ? ` · ${number.format(failed)} 个错词将在明天继续` : ''}</p></div>
+      ${pending.length ? `<button class="button primary" data-action="review">${richLabel('layers', done.length ? '继续复习' : '开始复习')}</button>` : ''}</div>
+      <ul class="review-breakdown" aria-label="今日待复习词条">${Object.entries(buckets).map(([reason, count]) => `<li><strong data-reason="${reason}">${number.format(count)}</strong><span>${reviewReasons[reason]}</span></li>`).join('')}</ul></div>
+      <section class="panel review-list"><div class="section-heading"><h2>待复习单词</h2><span id="review-pending">${number.format(pending.length)} 词</span></div>
+      ${rows.length ? `<ul class="review-words">${rows.join('')}</ul>${pagination}` : `<div class="empty review-empty"><span class="deck-badge">${icon(done.length ? 'check' : 'clock')}</span><h3>${done.length ? '今天的复习已完成' : '今天暂时没有待复习的词'}</h3><p>${failed ? '今天答错的词会出现在明天的复习里。' : '今天背过的词会在第二天出现在这里。'}</p></div>`}</section></div>`;
+  }
+
+  const planner = window.wordLabPlan;
+  const planPageDays = 14;
+  const planDate = new Intl.DateTimeFormat('zh-CN', {year:'numeric', month:'short', day:'numeric', timeZone:'UTC'});
+  const planWeekday = new Intl.DateTimeFormat('zh-CN', {weekday:'short', timeZone:'UTC'});
+
+  function planHistory(bookId, plan) {
+    const days = new Map();
+    if (!plan) return days;
+    for (const item of Object.values(state.records)) {
+      if (!belongsToBook(item, bookId) || !item.first || item.first < plan.createdAt) continue;
+      const day = dateKey(new Date(item.first));
+      if (day >= plan.start) days.set(day, (days.get(day) ?? 0) + 1);
+    }
+    return days;
+  }
+
+  function planToday(book, saved, plan, history) {
+    const key = dateKey();
+    const today = planner.dayNumber(key);
+    const learned = history.get(key) ?? 0;
+    const remaining = Math.max(0, book.count - bookStats(book.id).seen);
+    if (!saved || !plan?.days) return {learned:0, target:0, left:0, message:saved ? '这本词书已学完。' : ''};
+    if (today < plan.start) return {learned, target:0, left:0, message:`计划于 ${planDate.format(plan.start * dayMs)} 开始。`};
+    const late = today > plan.end;
+    const target = late ? Math.min(plan.daily, remaining + learned) : planner.quota(plan, today - plan.start);
+    const left = Math.min(remaining, Math.max(0, target - learned));
+    return {learned, target, left, message:!remaining ? '这本词书已学完。' : late ? `计划结束后还有 ${number.format(remaining)} 个新词。` : target ? `今日新词 ${learned} / ${target}` : '今天的日程没有安排新词。'};
+  }
+
+  function savedPlanToday(book) {
+    const saved = book && state.plans[book.id];
+    return saved ? planToday(book, saved, planner.calculate(saved.total, saved), planHistory(book.id, saved)) : null;
+  }
+
+  function renderPlan(id) {
+    const book = getBook(id) ?? getBook(state.planBook) ?? activeBook();
+    view.id = book.id;
+    const today = dateKey();
+    const saved = state.plans[book.id];
+    const draft = saved ?? {mode:'daily', daily:state.goal, start:today, deadline:planner.dayKey(planner.dayNumber(today) + 29)};
+    const active = saved && planner.calculate(saved.total, draft);
+    view.planPage = active?.days ? Math.floor(Math.max(0, Math.min(active.days - 1, planner.dayNumber(today) - active.start)) / planPageDays) : 0;
+    view.planDirty = !saved;
+    main.innerHTML = `<div class="plan-page"><div class="page-heading"><div><h1>学习计划</h1><p>选一本词书，安排每天的新词。</p></div></div>
+      <div class="plan-grid"><form class="panel plan-form" id="plan-form"><h2>设定计划</h2>
+      <label class="field">目标词书<select id="plan-book">${allBooks().map(item => `<option value="${item.id}" ${item.id === book.id ? 'selected' : ''}>${safe(item.name)}</option>`).join('')}</select></label>
+      <fieldset class="plan-mode"><legend>安排方式</legend><label><input type="radio" name="plan-mode" value="daily" ${draft.mode === 'daily' ? 'checked' : ''}><span>按每日词量</span></label><label><input type="radio" name="plan-mode" value="deadline" ${draft.mode === 'deadline' ? 'checked' : ''}><span>按完成日期</span></label></fieldset>
+      <label class="field">开始日期<input type="date" id="plan-start" value="${safe(draft.start)}" required></label>
+      <label class="field" id="plan-daily-field">每日新词量<input type="number" id="plan-daily" value="${safe(draft.daily)}" min="1" max="20000" inputmode="numeric"></label>
+      <label class="field" id="plan-deadline-field">目标完成日期<input type="date" id="plan-deadline" value="${safe(draft.deadline)}"></label>
+      <div class="plan-form-actions"><button type="submit" class="button primary" id="plan-save">保存计划</button><span id="plan-note" role="status"></span></div></form>
+      <div class="plan-overview" id="plan-overview"></div></div>
+      <section class="panel plan-calendar" aria-labelledby="calendar-title"><div class="section-heading"><h2 id="calendar-title">日程表</h2></div><div id="plan-calendar-content"></div></section></div>`;
+    renderPlanOutput();
+  }
+
+  function planDraft() {
+    const form = document.querySelector('#plan-form');
+    return {mode:form.querySelector('[name="plan-mode"]:checked').value, start:form.querySelector('#plan-start').value,
+      daily:form.querySelector('#plan-daily').value, deadline:form.querySelector('#plan-deadline').value};
+  }
+
+  function renderPlanOutput() {
+    const book = getBook(view.id);
+    const draft = planDraft();
+    const saved = view.planDirty ? null : state.plans[book.id];
+    const remaining = Math.max(0, book.count - bookStats(book.id).seen);
+    const plan = planner.calculate(saved?.total ?? remaining, draft);
+    const history = planHistory(book.id, saved);
+    const today = planToday(book, saved, plan, history);
+    const dailyField = document.querySelector('#plan-daily-field');
+    const deadlineField = document.querySelector('#plan-deadline-field');
+    dailyField.hidden = draft.mode !== 'daily';
+    dailyField.querySelector('input').disabled = dailyField.hidden;
+    deadlineField.hidden = draft.mode !== 'deadline';
+    deadlineField.querySelector('input').disabled = deadlineField.hidden;
+    const save = document.querySelector('#plan-save');
+    const note = document.querySelector('#plan-note');
+    save.disabled = Boolean(saved) || !plan?.days;
+    save.textContent = saved ? '计划已保存' : '保存计划';
+    note.textContent = !plan ? '请检查日期和词量。' : '';
+    document.querySelector('#plan-overview').innerHTML = `<div class="panel plan-summary"><h2>${saved ? '当前计划' : '计划预览'}</h2>
+      <dl><div><dt>剩余新词</dt><dd>${number.format(remaining)} <span>词</span></dd></div><div><dt>${draft.mode === 'deadline' ? '单日最多' : '每日新词'}</dt><dd>${plan?.days ? number.format(plan.daily) : '–'} <span>词</span></dd></div><div><dt>计划用时</dt><dd>${plan?.days ? number.format(plan.days) : '–'} <span>天</span></dd></div></dl>
+      <p class="plan-finish">预计背完 <strong>${plan?.days ? planDate.format(plan.end * dayMs) : '–'}</strong></p>
+      <p class="plan-note">日程按新词计算。已学词的复习会单独安排。</p></div>
+      ${saved ? `<div class="panel plan-today"><strong>${safe(today.message)}</strong>${today.left ? `<button class="button primary" data-action="plan-start" data-id="${book.id}">开始今日新词</button>` : ''}</div>` : ''}`;
+    renderPlanCalendar(plan, history, Boolean(saved));
+  }
+
+  function renderPlanCalendar(plan, history, saved) {
+    const target = document.querySelector('#plan-calendar-content');
+    if (!plan?.days) {
+      target.innerHTML = `<p class="loading">${plan ? '这本词书没有剩余新词。' : '有效的日期和词量会生成日程。'}</p>`;
+      return;
+    }
+    const pages = Math.ceil(plan.days / planPageDays);
+    view.planPage = Math.min(view.planPage, pages - 1);
+    const from = view.planPage * planPageDays;
+    const today = dateKey();
+    const rows = Array.from({length:Math.min(planPageDays, plan.days - from)}, (_, index) => {
+      const offset = from + index;
+      const time = (plan.start + offset) * dayMs;
+      const key = planner.dayKey(plan.start + offset);
+      const quota = planner.quota(plan, offset);
+      const actual = history.get(key) ?? 0;
+      const status = !saved || key > today ? '—' : `${actual} / ${quota} 词`;
+      return `<tr class="${key === today ? 'plan-current' : ''}"><th scope="row"><time datetime="${key}">${planDate.format(time)}</time><span class="plan-weekday">${planWeekday.format(time)}</span>${key === today ? '<span class="today-tag">今天</span>' : ''}</th><td>${quota ? `${quota} 词` : '休息'}</td><td>${status}</td></tr>`;
+    });
+    target.innerHTML = `<table class="plan-table"><thead><tr><th scope="col">日期</th><th scope="col">计划新词</th><th scope="col">已学</th></tr></thead><tbody>${rows.join('')}</tbody></table>
+      <div class="pagination"><span>第 ${view.planPage + 1} / ${pages} 页 · ${number.format(plan.days)} 天</span><div><button class="button outline" data-action="plan-prev" ${view.planPage === 0 ? 'disabled' : ''}>前两周</button><button class="button outline" data-action="plan-next" ${view.planPage + 1 >= pages ? 'disabled' : ''}>后两周</button></div></div>`;
+  }
+
+  function savePlan() {
+    const book = getBook(view.id);
+    const draft = planDraft();
+    const total = Math.max(0, book.count - bookStats(book.id).seen);
+    if (!planner.calculate(total, draft)?.days || !view.planDirty) return;
+    if (changeState(next => {
+      next.plans[book.id] = {...draft, total, createdAt:Date.now()};
+      next.planBook = book.id;
+    })) { renderPlan(book.id); alertUser('学习计划已保存'); }
+  }
+
+  function searchMarkup() {
+    return `<label class="search">${icon('search')}<input type="search" id="word-search" placeholder="搜索单词或释义" aria-label="搜索单词或释义"></label>`;
+  }
+
+  function renderSaved() {
+    view.items = savedItems();
+    main.innerHTML = `<div class="subpage"><div class="page-heading"><div><h1>生词本</h1><p>已收藏 ${number.format(view.items.length)} 词</p></div><button class="button primary" data-action="saved-start" ${view.items.length ? '' : 'disabled'}>${richLabel('layers', '复习生词')}</button></div>${view.items.length ? `<section class="panel word-list"><div class="section-heading"><h2>收藏的单词</h2>${searchMarkup()}</div><div id="word-results"></div></section>` : `<div class="panel empty"><span class="deck-badge">${icon('bookmark')}</span><h2>还没有收藏的单词</h2><p>在闪卡或词书里点收藏，就能在这里集中复习。</p><a class="button secondary" href="#library">打开词书</a></div>`}</div>`;
+    if (view.items.length) renderWordResults();
+  }
+
+  async function renderBook(bookId) {
+    const book = getBook(bookId);
+    if (!book) { go('library'); return; }
+    const currentView = view;
+    const stats = bookStats(bookId);
+    const due = todayReviews().pending.filter(item => item.deckId === bookId).length;
+    const personal = book.kind === 'personal';
+    main.innerHTML = `<div class="subpage"><a class="text-button back-link" href="#library">${richLabel('books', '返回词书')}</a>
+      <div class="panel detail-head"><div class="deck-head"><span class="deck-badge ${book.kind}">${icon(book.icon)}</span><div><h1>${safe(book.name)}</h1><p>${number.format(book.count)} 词 · 已学 ${number.format(stats.seen)} 词 · 今日待复习 ${number.format(due)} 词</p></div></div>
+      <div class="detail-actions"><button class="button primary" data-action="start" data-id="${book.id}">${richLabel('layers', '开始背词')}</button><a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '学习计划')}</a></div>
+      <div class="practice-links">${practiceButtons(book)}${personal ? `<button class="text-button" data-action="remove-book" data-id="${book.id}">删除词书</button>` : ''}</div></div>
+      <section class="panel word-list ${personal ? 'note-list' : ''}"><div class="section-heading"><h2>${personal ? '词书笔记' : '词表'}</h2>${searchMarkup()}</div><div id="word-results"><p class="loading" role="status">正在打开词书…</p></div></section></div>`;
+    try {
+      const words = await bookWords(book);
+      if (currentView !== view) return;
+      view.items = words.map(word => ({deckId:bookId, word}));
+      renderWordResults();
+    } catch (error) {
+      if (currentView === view) document.querySelector('#word-results').textContent = error.message;
+    }
+  }
+
+  function renderWordResults() {
+    const container = document.querySelector('#word-results');
+    if (!view.items || !container) return;
+    const query = (document.querySelector('#word-search')?.value ?? '').trim().toLowerCase();
+    const filtered = query ? view.items.filter(({word}) => `${word[0]} ${word[1]}`.toLowerCase().includes(query)) : view.items;
+    const pages = Math.max(1, Math.ceil(filtered.length / limit));
+    view.page = Math.min(view.page, pages - 1);
+    view.pageItems = filtered.slice(view.page * limit, (view.page + 1) * limit);
+    const notes = view.kind === 'book' && getBook(view.id)?.kind === 'personal';
+    const rows = view.pageItems.map(({deckId, word}, index) => {
+      const actions = `<div class="row-actions"><button class="icon-button" data-action="row-sound" data-index="${index}" title="发音" aria-label="发音">${icon('sound')}</button>${bookmarkButton(deckId, word, index)}</div>`;
+      if (notes) return `<article class="note-word"><h3 lang="en">${safe(word[0])}</h3>${actions}<p class="note-meaning">${safe(word[1] || '暂无释义')}</p>${word[3] ? `<p class="note-example"><span lang="en">${safe(word[3])}</span>${word[4] ? `<br>${safe(word[4])}` : ''}</p>` : ''}</article>`;
+      return `<div class="word-row"><div><strong lang="en">${safe(word[0])}</strong>${view.kind === 'saved' ? `<small>${safe(getBook(deckId)?.name)}</small>` : ''}</div><span class="list-meaning" title="${safe(word[1])}">${safe(word[1] || '暂无释义')}</span>${actions}</div>`;
+    });
+    container.innerHTML = rows.length ? `${rows.join('')}<div class="pagination"><span>第 ${view.page + 1} / ${pages} 页 · ${number.format(filtered.length)} 词</span><div><button class="button outline" data-action="prev" ${view.page === 0 ? 'disabled' : ''}>上一页</button><button class="button outline" data-action="next" ${view.page + 1 === pages ? 'disabled' : ''}>下一页</button></div></div>` : '<p class="loading">没有找到匹配的单词。</p>';
+  }
+
+  function go(route) {
+    if (location.hash === `#${route}`) renderRoute();
+    else location.hash = route;
+  }
+
+  function renderRoute() {
+    const [section, id] = (location.hash.slice(1) || 'home').split('/');
+    const kind = ['library', 'saved', 'book', 'plan', 'review'].includes(section) ? section : 'home';
+    view = {kind, id, page:0};
+    session = null;
+    const active = kind === 'book' ? 'library' : kind;
+    document.querySelectorAll('[data-nav]').forEach(link => {
+      if (link.dataset.nav === active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    if (kind === 'home') renderHome();
+    if (kind === 'library') renderLibrary();
+    if (kind === 'saved') renderSaved();
+    if (kind === 'book') renderBook(id);
+    if (kind === 'plan') renderPlan(id);
+    if (kind === 'review') renderReview();
+    window.scrollTo(0, 0);
+  }
+
+  function bookmarkButton(deckId, word, index) {
+    const marked = Boolean(state.bookmarks[itemKey(deckId, word)]);
+    const action = index == null ? 'study-mark' : 'row-mark';
+    const label = marked ? '取消收藏' : '收藏生词';
+    return `<button class="icon-button" type="button" data-action="${action}" ${index == null ? '' : `data-index="${index}"`} aria-pressed="${marked}" aria-label="${label}" title="${label}">${icon('bookmark')}</button>`;
+  }
+
+  function toggleBookmark(item, button) {
+    if (!item) return;
+    const key = itemKey(item.deckId, item.word);
+    let marked;
+    const saved = changeState(next => {
+      marked = !next.bookmarks[key];
+      if (marked) next.bookmarks[key] = {deckId:item.deckId, word:item.word, added:Date.now()};
+      else delete next.bookmarks[key];
+    });
+    if (!saved) return;
+    const label = marked ? '取消收藏' : '收藏生词';
+    button.setAttribute('aria-pressed', marked);
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    if (view.kind === 'saved' && !session) {
+      const query = document.querySelector('#word-search')?.value ?? '';
+      renderSaved();
+      const search = document.querySelector('#word-search');
+      if (search) { search.value = query; renderWordResults(); search.focus(); }
+    }
+    alertUser(marked ? '已加入生词本' : '已取消收藏');
+  }
+
+  function speak(word) {
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') { alertUser('当前浏览器没有提供英语语音。'); return; }
+    const speech = new SpeechSynthesisUtterance(word[0]);
+    speech.lang = 'en-US';
+    speech.rate = 0.88;
+    const voices = speechSynthesis.getVoices();
+    speech.voice = voices.find(voice => voice.localService && /^en-US$/i.test(voice.lang)) ?? voices.find(voice => /^en-US$/i.test(voice.lang)) ?? null;
+    speech.onerror = event => { if (!['canceled', 'interrupted'].includes(event.error)) alertUser('发音暂不可用，请检查设备上的英语语音。'); };
+    speechSynthesis.cancel();
+    speechSynthesis.speak(speech);
+  }
+
+  function currentCard() { return session?.queue[session.index]; }
+
+  const practice = window.wordLabPractice;
+
+  function practiceButtons(book) {
+    const modes = [['image', '看图记词'], ['listen', '听音辨词'], ['spell', '拼写练习'], ['flash', '闪卡练习']];
+    return modes.filter(([mode]) => mode !== 'image' || !book.words || book.words.some(practice.forWord)).map(([mode, label]) =>
+      `<button class="text-button" data-action="${mode}" data-id="${book.id}">${label}</button>`).join('');
+  }
+
+  async function start(mode, id, button) {
+    if (button) button.disabled = true;
+    const currentView = view;
+    const previousSession = session;
+    try {
+      state = readState();
+      const book = getBook(id);
+      let queue = [], title = '', pool = [];
+      if (mode === 'review') { title = '每日复习'; queue = await resolveReviewWords(todayReviews().pending); }
+      else if (mode === 'saved') { title = '生词复习'; queue = savedItems().slice(0, 50); }
+      else if (book) {
+        const words = await bookWords(book);
+        if (view !== currentView || session !== previousSession) return;
+        changeState(next => { next.active = id; });
+        pool = words;
+        const weak = mode === 'plan' ? [] : await resolveReviewWords(spacedReviewItems().filter(item => belongsToBook(item, id)));
+        const isSpelling = mode === 'spell';
+        const eligible = mode === 'image' ? words.filter(practice.forWord) : isSpelling ? words.filter(word => word[1]) : words;
+        const unseen = eligible.filter(word => !state.records[itemKey(id, word)]).map(word => ({deckId:id, word}));
+        const due = weak.filter(item => mode === 'image' ? practice.forWord(item.word) : !isSpelling || item.word[1]);
+        const remainder = state.goal - dailyCount();
+        const batchSize = remainder > 0 ? remainder : state.goal;
+        queue = [...due, ...unseen].slice(0, Math.max(batchSize, Math.min(due.length, 50)));
+        if ((isSpelling || mode === 'image' || mode === 'listen') && !queue.length) {
+          queue = eligible.map(word => ({deckId:id, word})).sort((a,b) => (state.records[itemKey(id, a.word)]?.last ?? 0) - (state.records[itemKey(id, b.word)]?.last ?? 0)).slice(0, batchSize);
+        }
+        if (mode === 'plan') {
+          const today = savedPlanToday(book);
+          queue = unseen.slice(0, Math.min(today?.left ?? 0, 50));
+        }
+        title = book.name;
+      }
+      if (view !== currentView || session !== previousSession) return;
+      if (!queue.length) {
+        if (mode === 'review') renderReview();
+        else alertUser(mode === 'spell' ? '这里没有带释义的单词可用于拼写。' : '当前没有需要学习的单词。');
+        return;
+      }
+      session = {mode, id, title, queue, pool:pool.length ? pool : queue.map(card => card.word), index:0, revealed:false, feedback:null, correct:0, again:0, missed:[]};
+      renderStudy();
+      window.scrollTo(0, 0);
+    } catch (error) { alertUser(error.message); }
+    finally { if (button?.isConnected) button.disabled = false; }
+  }
+
+  function formatInterval(days) { return days ? `${days} 天后` : '5 分钟后'; }
+
+  function scheduleFor(item, grade, records = state.records) {
+    const previous = records[itemKey(item.deckId, item.word)]?.stage ?? -1;
+    if (grade === 'again') return {stage:-1, days:0};
+    if (grade === 'hard') return {stage:Math.max(-1, previous - 1), days:1};
+    const stage = Math.min(stages.length - 1, previous + 1);
+    return {stage, days:stages[stage]};
+  }
+
+  function answerDetail(word) {
+    return `<div class="answer-detail" id="card-answer"><p>${safe(word[1] || '这条单词还没有释义。')}</p>${word[3] ? `<p class="example"><span lang="en">${safe(word[3])}</span>${word[4] ? `<br>${safe(word[4])}` : ''}</p>` : ''}</div>`;
+  }
+
+  function studyFrame(card, label, body, footer, options = {}) {
+    const {word, deckId} = card;
+    const total = session.queue.length;
+    const pronunciation = options.hideSound ? '' : `<button class="icon-button" data-action="study-sound" aria-label="发音" title="发音">${icon('sound')}</button>`;
+    main.innerHTML = `<div class="study"><div class="study-head"><button class="button outline" data-action="exit">退出练习</button><div><h1>${safe(session.title)}</h1><p>${label} · ${session.index + 1} / ${total}</p></div></div>
+      <div class="progress-track study-progress" role="progressbar" aria-label="本组学习进度" aria-valuenow="${session.index}" aria-valuemin="0" aria-valuemax="${total}"><span class="progress-fill" style="width:${session.index / total * 100}%"></span></div>
+      <section class="panel flashcard ${options.extraClass ?? ''}" aria-label="单词卡片"><div class="card-tools">${pronunciation}${bookmarkButton(deckId, word)}</div>${body}</section><div class="study-footer">${footer}</div></div>`;
+  }
+
+  function studyChoice(option, index, question, feedback) {
+    const result = feedback ? option.correct ? ' is-correct' : feedback.choice === index ? ' is-wrong' : '' : '';
+    const content = option.photo
+      ? `<span class="study-photo" aria-hidden="true" style="--photo-x:${(option.photo.index % 4) * 100 / 3}%;--photo-y:${Math.floor(option.photo.index / 4) * 100 / 3}%"></span>`
+      : `<span ${question.type === 'meaning' ? '' : 'lang="en"'}>${safe(option.label)}</span>`;
+    const label = option.photo ? `aria-label="${index + 1}. ${safe(option.photo.description)}"` : '';
+    return `<button class="choice-button${result}" data-action="choice" data-index="${index}" ${label} ${feedback ? 'disabled' : ''}><span class="choice-number">${index + 1}</span>${content}${feedback && option.correct ? '<span class="choice-feedback">正确答案</span>' : ''}</button>`;
+  }
+
+  function renderQuiz(card, question) {
+    const {word} = card;
+    const feedback = session.feedback;
+    const audio = question.type === 'audio';
+    const review = session.mode === 'review';
+    const title = {image:'看英文，选图片', meaning:'看英文，选释义', word:'看释义，选英文', audio:'听发音，选英文'}[question.type];
+    const wordPrompt = `<div class="flash-word" lang="en">${safe(word[0])}</div>`;
+    let prompt = wordPrompt;
+    if (question.type === 'word' && !feedback) prompt = `<p class="study-prompt">${safe(word[1])}</p>`;
+    if (audio && !feedback) prompt = `<div class="listen-prompt"><button class="button primary" data-action="study-sound">${richLabel('sound', '播放发音')}</button>${session.audioHint ? wordPrompt : '<button class="text-button" data-action="audio-hint">显示单词</button>'}</div>`;
+    const example = !feedback && word[3] && ['image', 'meaning'].includes(question.type) ? `<p class="question-example" lang="en">${safe(word[3])}</p>` : '';
+    const body = `<span class="card-kind">${title}</span>${prompt}${example}<div class="choice-grid ${question.type === 'image' ? 'choice-images' : ''}">${question.choices.map((option, index) => studyChoice(option, index, question, feedback)).join('')}</div>
+      ${feedback ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '答对了' : review ? '这次没答对，明天继续复习' : '这次没答对，稍后再练'}</p>${answerDetail(word)}` : ''}`;
+    const footer = feedback ? '<button class="button primary reveal" data-action="advance">下一词</button>' : '<button class="text-button" data-action="choice-skip">不认识，查看答案</button><p class="keys">可用数字键选择</p>';
+    studyFrame(card, review ? reviewReasons[card.reason] : '辨认练习', body, footer, {hideSound:audio && !feedback, extraClass:'quiz-card'});
+    if (feedback) main.querySelector('[data-action="advance"]')?.focus({preventScroll:true});
+  }
+
+  function renderStudy() {
+    const card = currentCard();
+    if (!card) { renderSummary(); return; }
+    const {word} = card;
+    const open = session.revealed;
+    const feedback = session.feedback;
+    const spelling = session.mode === 'spell';
+    if (!spelling && session.mode !== 'flash') {
+      if (session.question === undefined) session.question = practice.question(word, session.pool, session.index, session.mode);
+      if (session.question) { renderQuiz(card, session.question); return; }
+    }
+    const front = spelling ? `<p class="study-prompt">${safe(word[1])}</p>
+      ${feedback ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '拼写正确' : '正确拼写'} · <span lang="en">${safe(word[0])}</span></p>` : '<form class="spell-form" id="spell-form"><input id="spell-input" aria-label="输入英文单词" placeholder="输入英文单词" autocapitalize="none" autocomplete="off" spellcheck="false" lang="en" required><button class="button primary" type="submit">检查拼写</button></form>'}` :
+      `<div class="flash-word" lang="en">${safe(word[0])}</div><p class="phonetic" lang="en">${word[2] ? `/${safe(word[2])}/` : ''}</p>${open ? answerDetail(word) : ''}`;
+    const review = session.mode === 'review';
+    const ratings = review ? [['again', '没记住', '明天再复习', '1'], ['good', '记住了', '完成词条', '3']]
+      : [['again', '忘了', '', '1'], ['hard', '有点难', '', '2'], ['good', '记住了', '', '3']];
+    const buttons = spelling ? (feedback ? '<button class="button primary reveal" data-action="advance">继续</button>' : '<button class="text-button" data-action="spell-skip">想不起来，查看答案</button>') : (open ? `<div class="ratings ${review ? 'review-ratings' : ''}">${ratings.map(([value, label, detail]) => `<button class="button rating ${value}" data-action="grade" data-grade="${value}">${label}<small>${detail || formatInterval(scheduleFor(card, value).days)}</small></button>`).join('')}</div><p class="keys">键盘快捷键 ${ratings.map(rating => `<kbd>${rating[3]}</kbd>`).join(' ')}</p>` : '<button class="button primary reveal" data-action="reveal" aria-expanded="false">显示释义</button><p class="keys"><kbd>Space</kbd> 翻卡</p>');
+    const body = `<span class="card-kind">${spelling ? '看释义，写单词' : open ? '单词释义' : '回想这个词的意思'}</span>${front}`;
+    studyFrame(card, review ? reviewReasons[card.reason] : spelling ? '拼写练习' : '闪卡练习', body, buttons, {hideSound:spelling && !feedback, extraClass:open ? 'is-open' : ''});
+    if (spelling && !feedback) document.querySelector('#spell-input')?.focus({preventScroll:true});
+    if (spelling && feedback) main.querySelector('[data-action="advance"]')?.focus({preventScroll:true});
+    if (!spelling && open) main.querySelector('[data-grade="again"]')?.focus({preventScroll:true});
+  }
+
+  function recordGrade(grade) {
+    const card = currentCard();
+    if (!card) return false;
+    const now = Date.now();
+    const day = dateKey(new Date(now));
+    const key = itemKey(card.deckId, card.word);
+    const review = session.mode === 'review';
+    const failed = grade === 'again';
+    let alreadyReviewed = false;
+    if (!changeState(next => {
+      if (review && next.reviews[key]?.day >= day) { alreadyReviewed = true; return; }
+      const interval = scheduleFor(card, grade, next.records);
+      const first = next.records[key]?.first ?? next.records[key]?.last ?? now;
+      const word = belongsToBook(card, card.deckId) ? [card.word[0]] : card.word;
+      const due = review && failed ? new Date(`${planner.dayKey(planner.dayNumber(day) + 1)}T00:00:00`).getTime()
+        : now + (interval.days ? interval.days * dayMs : 300000);
+      next.records[key] = {deckId:card.deckId, word, stage:interval.stage, first, last:now, due};
+      const log = next.daily[day] ??= {};
+      log[key] = (log[key] || 0) | (review ? dailyReview.REVIEW : dailyReview.STUDY);
+      if (review) next.reviews[key] = {day, failed, reason:card.reason};
+    })) return false;
+    if (alreadyReviewed) { alertUser('这条单词今天已经复习过。'); advance(); return false; }
+    if (failed) { session.again++; session.missed.push(card); }
+    if (grade === 'good') session.correct++;
+    return true;
+  }
+
+  function answerSpelling(value) {
+    const card = currentCard();
+    if (!card || session.feedback) return;
+    const canonical = input => input.trim().toLowerCase().replace(/\s+/gu, ' ').replace(/’/gu, "'");
+    const correct = canonical(value) === canonical(card.word[0]);
+    if (!recordGrade(correct ? 'good' : 'again')) return;
+    session.feedback = {correct};
+    renderStudy();
+  }
+
+  function answerChoice(choice) {
+    if (!session?.question || session.feedback) return;
+    const correct = Boolean(session.question.choices[choice]?.correct);
+    if (!recordGrade(correct ? (session.audioHint ? 'hard' : 'good') : 'again')) return;
+    if (correct && session.audioHint) session.correct++;
+    session.feedback = {choice, correct};
+    renderStudy();
+  }
+
+  function advance() {
+    session.index++;
+    session.revealed = false;
+    session.feedback = null;
+    session.question = undefined;
+    session.audioHint = false;
+    renderStudy();
+  }
+
+  function renderSummary() {
+    const {mode, id, queue, again, correct} = session;
+    if (mode === 'review') {
+      const {pending, done} = todayReviews();
+      const failures = done.filter(item => item.failed).length;
+      const result = `今天已复习 ${number.format(done.length)} 词，答对 ${number.format(done.length - failures)} 词。${failures ? ` ${number.format(failures)} 个错词明天继续。` : ''}`;
+      main.innerHTML = `<div class="study"><div class="panel empty"><span class="deck-badge">${icon('check')}</span><h1>${pending.length ? '完成这组复习' : '今日复习完成'}</h1><p>${result}</p><div class="result-actions"><a class="button ${pending.length ? 'outline' : 'primary'}" href="#review">返回每日复习</a>${pending.length ? '<button class="button primary" data-action="review">继续复习</button>' : ''}</div></div></div>`;
+      main.querySelector('.result-actions a')?.focus({preventScroll:true});
+      return;
+    }
+    const nextAction = {plan:'plan-start', smart:'start'}[mode] ?? mode;
+    const hasPlanWork = mode === 'plan' && savedPlanToday(getBook(id))?.left;
+    const exit = mode === 'plan' ? `<a class="button outline" href="#plan/${id}">返回学习计划</a>` : '<button class="button outline" data-action="exit">结束练习</button>';
+    main.innerHTML = `<div class="study"><div class="panel empty"><span class="deck-badge">${icon('check')}</span><h1>完成这组练习</h1><p>本组 ${queue.length} 词 · ${mode === 'spell' ? '拼写正确' : '答对或记住'} ${correct} 词 · ${again} 词需要再练</p><div class="result-actions">${exit}${again ? '<button class="button primary" data-action="retry">再练没记住的词</button>' : id && (mode !== 'plan' || hasPlanWork) ? `<button class="button primary" data-action="${nextAction}" data-id="${id}">${mode === 'plan' ? '继续今日新词' : '再学一组'}</button>` : ''}</div></div></div>`;
+    main.querySelector('[data-action="exit"]')?.focus({preventScroll:true});
+  }
+
+  function openDialog(title, body) {
+    dialog.innerHTML = `<div class="dialog-body"><div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="icon-button" data-action="close" aria-label="关闭">${icon('cross')}</button></div>${body}</div>`;
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function openImport() {
+    imported = null;
+    importRequest++;
+    openDialog('导入自己的词书', `<form id="import-form"><p class="dialog-copy">像在 Word 里记笔记一样写。单词、词性和释义可以写在同一行，也可以分开写。只写英文也行。</p>
+      <input id="book-file" type="file" accept=".docx,.doc,.txt,.xlsx,.csv,.tsv,.json,.jsonl" hidden>
+      <button type="button" class="dropzone" id="dropzone" data-action="choose-file">${icon('upload')}<strong id="file-label">上传 Word 或 TXT</strong><small>选择文件，或直接拖进来</small></button>
+      <label class="field">或直接粘贴笔记<textarea id="book-paste" rows="4" maxlength="200000" spellcheck="false" placeholder="agenda n. 议程；日程表&#10;seek to&#10;追求；试图&#10;thoughtful"></textarea></label>
+      <label class="field">词书名称（选填）<input id="book-name" maxlength="60" placeholder="我的词书"></label>
+      <div class="error" id="import-error" role="status" hidden></div><div class="import-preview" id="import-preview" aria-live="polite" hidden></div>
+      <div class="dialog-actions"><button type="button" class="button outline" data-action="close">取消</button><button id="save-book" type="submit" class="button primary" disabled>导入词书</button></div></form>`);
+    const dropzone = document.querySelector('#dropzone');
+    dropzone.addEventListener('dragover', event => { event.preventDefault(); dropzone.classList.add('dragging'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragging'));
+    dropzone.addEventListener('drop', event => {
+      event.preventDefault();
+      dropzone.classList.remove('dragging');
+      if (event.dataTransfer.files[0]) previewImport(event.dataTransfer.files[0]);
+    });
+    document.querySelector('#book-file').addEventListener('change', event => {
+      if (event.target.files[0]) previewImport(event.target.files[0]);
+      event.target.value = '';
+    });
+    document.querySelector('#book-paste').addEventListener('input', event => {
+      clearTimeout(pasteTimeout);
+      importRequest++;
+      imported = null;
+      document.querySelector('#save-book').disabled = true;
+      document.querySelector('#import-error').hidden = true;
+      document.querySelector('#import-preview').hidden = true;
+      document.querySelector('#file-label').textContent = '上传 Word 或 TXT';
+      const pasted = event.target.value.trim();
+      if (!pasted) return;
+      pasteTimeout = setTimeout(() => showImport(() => window.wordLabImport.readText(pasted)), 180);
+    });
+  }
+
+  async function fillMeanings(words) {
+    if (!words.some(word => !word[1])) return 0;
+    const references = new Map();
+    const results = await Promise.allSettled(decks.map(bookWords));
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue;
+      for (const word of result.value) {
+        const key = word[0].toLowerCase();
+        if (!references.has(key)) references.set(key, word);
+      }
+    }
+    let filled = 0;
+    for (const word of words) {
+      const reference = references.get(word[0].toLowerCase());
+      if (!word[1] && reference?.[1]) {
+        filled++;
+        for (let field = 1; field < word.length; field++) word[field] ||= reference[field] ?? '';
+      }
+    }
+    return filled;
+  }
+
+  function previewImport(file) {
+    clearTimeout(pasteTimeout);
+    document.querySelector('#book-paste').value = '';
+    document.querySelector('#book-name').value = file.name.replace(/\.[^.]+$/u, '').slice(0, 60);
+    document.querySelector('#file-label').textContent = file.name;
+    return showImport(() => window.wordLabImport.read(file, loadScript));
+  }
+
+  async function showImport(read) {
+    const request = ++importRequest;
+    imported = null;
+    const preview = document.querySelector('#import-preview');
+    const errorBox = document.querySelector('#import-error');
+    const saveButton = document.querySelector('#save-book');
+    preview.hidden = false;
+    preview.textContent = '正在读取词书…';
+    errorBox.hidden = true;
+    saveButton.disabled = true;
+    try {
+      const result = await read();
+      const filled = await fillMeanings(result.words);
+      if (request !== importRequest || !dialog.open) return;
+      imported = result.words;
+      const missing = result.words.filter(word => !word[1]).length;
+      const details = [`${number.format(imported.length)} 词可导入`, result.duplicates ? `合并 ${result.duplicates} 个重复词` : '', result.rejected ? `跳过 ${result.rejected} 条无法识别的记录` : '', filled ? `补全 ${filled} 条释义` : '', missing ? `${missing} 词暂无释义` : ''].filter(Boolean);
+      preview.innerHTML = `<p>${details.join(' · ')}</p>${imported.slice(0, 3).map(word => `<div class="preview-note"><strong lang="en">${safe(word[0])}</strong>${word[1] ? `<div>${safe(word[1])}</div>` : ''}</div>`).join('')}`;
+      saveButton.disabled = false;
+    } catch (error) {
+      if (request !== importRequest || !dialog.open) return;
+      preview.hidden = true;
+      errorBox.textContent = error instanceof SyntaxError ? '文件格式有误，可以直接粘贴其中的笔记。' : error.message || '无法读取该文件，可以直接粘贴其中的笔记。';
+      errorBox.hidden = false;
+    }
+  }
+
+  async function saveImportedBook() {
+    if (!imported) return;
+    const name = document.querySelector('#book-name').value.trim() || '我的词书';
+    const errorBox = document.querySelector('#import-error');
+    const button = document.querySelector('#save-book');
+    if (button.disabled) return;
+    const id = `custom-${crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2)}`;
+    const book = {id, name, icon:'book', category:'自定义词书', kind:'personal', count:imported.length, words:imported};
+    button.disabled = true;
+    try {
+      await bookStorage('put', book);
+      customBooks.push(book);
+      changeState(next => { next.active = id; });
+      if (button.isConnected && dialog.open) dialog.close();
+      go(`book/${id}`);
+      alertUser(`已导入 ${number.format(book.count)} 个单词`);
+    } catch {
+      errorBox.textContent = '保存失败。请检查浏览器存储空间或退出隐私浏览。';
+      errorBox.hidden = false;
+      button.disabled = false;
+    }
+  }
+
+  function openHelp() {
+    openDialog('词库来源与使用帮助', `<ul class="help-list"><li>辨认练习结合例句、双向选择和听音。有配图的词可以看图练习。发音由浏览器提供。</li><li>每日复习按本地日期安排。昨天背过的词进入今天的复习，错词从次日起继续出现，漏做的词保留在待办。</li><li>上传 Word（.docx）、TXT 或直接粘贴单词笔记。词书、收藏、进度和计划保存在当前浏览器。</li><li>托福和 SAT 开源备考词表与例句来自 <a href="https://github.com/KyleBing/english-vocabulary/tree/731240a848dca14e2cf17510f384312b788863c1" target="_blank" rel="noopener">KyleBing/english-vocabulary</a>（<a href="data/VOCABULARY-LICENSE.txt" target="_blank" rel="noopener">BSD 许可</a>），释义结合 <a href="https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a" target="_blank" rel="noopener">ECDICT</a>（<a href="data/ECDICT-LICENSE.txt" target="_blank" rel="noopener">MIT 许可</a>）。</li><li>导入功能使用 <a href="vendor/fflate-LICENSE.txt" target="_blank" rel="noopener">fflate</a> 和 <a href="vendor/SheetJS-LICENSE.txt" target="_blank" rel="noopener">SheetJS Community Edition</a>。</li></ul>`);
+  }
+
+  function openGoal() {
+    openDialog('设定每日目标', `<form id="goal-form"><p class="dialog-copy">按当天练习过的不同词条计数。</p><label class="field">每天练习多少词<select id="goal-value">${goalValues.map(value => `<option value="${value}"${state.goal === value ? ' selected' : ''}>${value} 词</option>`).join('')}</select></label><div class="dialog-actions"><button type="button" class="button outline" data-action="close">取消</button><button class="button primary" type="submit">保存目标</button></div></form>`);
+  }
+
+  function askDelete(id) {
+    const book = getBook(id);
+    if (book?.kind !== 'personal') return;
+    openDialog('删除词书', `<p class="dialog-copy">删除「${safe(book.name)}」会同时移除它的学习记录和收藏。原文件仍在你的设备上。</p><div class="dialog-actions"><button class="button outline" data-action="close" autofocus>取消</button><button class="button primary" data-action="confirm-delete" data-id="${id}">删除词书</button></div>`);
+  }
+
+  async function deleteBook(id, button) {
+    if (getBook(id)?.kind !== 'personal') return;
+    button.disabled = true;
+    try {
+      await bookStorage('delete', id);
+      customBooks = customBooks.filter(book => book.id !== id);
+      changeState(next => {
+        for (const collection of [next.records, next.bookmarks]) {
+          for (const [key, item] of Object.entries(collection)) if (item.deckId === id) delete collection[key];
+        }
+        for (const key of Object.keys(next.reviews)) if (key.startsWith(`${id}:`)) delete next.reviews[key];
+        for (const day of Object.values(next.daily)) {
+          for (const key of Object.keys(day)) if (key.startsWith(`${id}:`)) delete day[key];
+        }
+        delete next.plans[id];
+        if (next.planBook === id) next.planBook = null;
+        if (next.active === id) next.active = 'toefl';
+      });
+      if (dialog.open) dialog.close();
+      go('library');
+      alertUser('词书已删除');
+    } catch { alertUser('暂时无法删除这本词书。'); button.disabled = false; }
+  }
+
+  document.addEventListener('click', event => {
+    const link = event.target.closest('a');
+    if (session && link?.hash && link.hash === location.hash) {
+      event.preventDefault();
+      renderRoute();
+      return;
+    }
+    const button = event.target.closest('[data-action]');
+    if (!button || button.disabled) return;
+    const {action, id, index, grade} = button.dataset;
+    switch (action) {
+      case 'import': openImport(); break;
+      case 'about': openHelp(); break;
+      case 'goal': openGoal(); break;
+      case 'close': dialog.close(); break;
+      case 'choose-file': document.querySelector('#book-file').click(); break;
+      case 'start': start('smart', id, button); break;
+      case 'flash': case 'image': case 'listen': start(action, id, button); break;
+      case 'spell': start('spell', id, button); break;
+      case 'review': start('review', null, button); break;
+      case 'saved-start': start('saved', null, button); break;
+      case 'exit': renderRoute(); break;
+      case 'row-sound': if (view.pageItems?.[index]) speak(view.pageItems[index].word); break;
+      case 'row-mark': toggleBookmark(view.pageItems?.[index], button); break;
+      case 'study-sound': if (currentCard()) speak(currentCard().word); break;
+      case 'study-mark': toggleBookmark(currentCard(), button); break;
+      case 'prev': view.page--; renderWordResults(); break;
+      case 'next': view.page++; renderWordResults(); break;
+      case 'review-prev': view.page--; renderReview(); break;
+      case 'review-next': view.page++; renderReview(); break;
+      case 'plan-prev': view.planPage--; renderPlanOutput(); break;
+      case 'plan-next': view.planPage++; renderPlanOutput(); break;
+      case 'plan-start': start('plan', id, button); break;
+      case 'reveal': session.revealed = true; renderStudy(); break;
+      case 'grade': if (session.revealed && recordGrade(grade)) advance(); break;
+      case 'choice': answerChoice(Number(index)); break;
+      case 'choice-skip': answerChoice(-1); break;
+      case 'audio-hint': session.audioHint = true; renderStudy(); break;
+      case 'spell-skip': answerSpelling(''); break;
+      case 'advance': advance(); break;
+      case 'retry':
+        session = {...session, queue:session.missed, index:0, revealed:false, feedback:null, question:undefined, audioHint:false, correct:0, again:0, missed:[]};
+        renderStudy();
+        break;
+      case 'remove-book': askDelete(id); break;
+      case 'confirm-delete': deleteBook(id, button); break;
+    }
+  });
+
+  document.addEventListener('submit', event => {
+    if (event.target.id === 'import-form') { event.preventDefault(); saveImportedBook(); }
+    if (event.target.id === 'spell-form') { event.preventDefault(); answerSpelling(document.querySelector('#spell-input').value); }
+    if (event.target.id === 'plan-form') { event.preventDefault(); savePlan(); }
+    if (event.target.id === 'goal-form') {
+      event.preventDefault();
+      const goal = Number(document.querySelector('#goal-value').value);
+      if (goalValues.includes(goal) && changeState(next => { next.goal = goal; })) { dialog.close(); renderRoute(); }
+    }
+  });
+
+  document.addEventListener('input', event => {
+    if (event.target.id === 'word-search') { view.page = 0; renderWordResults(); }
+    if (event.target.form?.id === 'plan-form' && event.target.id !== 'plan-book') {
+      view.planDirty = true;
+      view.planPage = 0;
+      renderPlanOutput();
+    }
+  });
+
+  document.addEventListener('change', event => {
+    if (event.target.id === 'plan-book') go(`plan/${event.target.value}`);
+  });
+
+  document.addEventListener('keydown', event => {
+    if (!currentCard() || session.mode === 'spell' || dialog.open || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.target.closest?.('input,textarea,select,[contenteditable],a')) return;
+    if (session.question && !session.feedback && /^[1-4]$/u.test(event.key)) {
+      event.preventDefault();
+      main.querySelector(`[data-action="choice"][data-index="${Number(event.key) - 1}"]`)?.click();
+      return;
+    }
+    if (event.key === ' ' && !session.revealed && !event.target.closest?.('button')) { event.preventDefault(); main.querySelector('[data-action="reveal"]')?.click(); }
+    const grade = {'1':'again', '2':'hard', '3':'good'}[event.key];
+    if (session.revealed && grade) { event.preventDefault(); main.querySelector(`[data-grade="${grade}"]`)?.click(); }
+  });
+
+  dialog.addEventListener('close', () => { clearTimeout(pasteTimeout); importRequest++; imported = null; });
+  window.addEventListener('hashchange', renderRoute);
+  window.addEventListener('storage', event => {
+    if (event.key !== storageKey) return;
+    state = readState();
+    if (!session && !dialog.open) renderRoute();
+  });
+  setInterval(() => {
+    if (session || dialog.open) return;
+    if (view.kind === 'review' && view.date !== dateKey()) { state = readState(); renderReview(); }
+    if (view.kind === 'home' && !main.contains(document.activeElement)) { state = readState(); renderHome(); }
+  }, 60000);
+
+  document.querySelectorAll('[data-icon]').forEach(element => { element.innerHTML = icon(element.dataset.icon); });
+  (async () => {
+    try { customBooks = await bookStorage('getAll'); }
+    catch { alertUser('暂时无法读取个人词书。'); }
+    if (!state.reviewStarted) changeState(next => { next.reviewStarted ??= dateKey(); });
+    renderRoute();
+  })();
+})();
