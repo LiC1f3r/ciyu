@@ -5,8 +5,7 @@
   const pronunciationPattern = /^(?:(?:[英美](?:式|音)?|UK|US)\s*[:：]?\s*)?(?:\[([^\]\n]+)\]|\/([^/\n]+)\/)\s*/iu;
   const part = /^(?:adj|adv|prep|pron|conj|interj|det|num|aux|phr|vt|vi|v|n|a)\.\s*/iu;
   const choiceTypes = ['meaning', 'word', 'audio'];
-  const wordTypes = [...choiceTypes, ...choiceTypes, 'spell'];
-  const questionsPerWord = wordTypes.length;
+  const groupSize = 5;
 
   function splitPronunciation(line) {
     let text = line.trim();
@@ -71,11 +70,24 @@
     return {type, clue, choices:shuffle(choices)};
   }
 
-  function tasks(cards) {
-    return cards.flatMap((card, wordIndex) => wordTypes.map((type, index) => ({
-      card, type, wordNumber:wordIndex + 1, step:index + 1, last:index + 1 === questionsPerWord
-    })));
+  function tasks(cards, spelling = false) {
+    const types = spelling ? ['spell'] : choiceTypes;
+    const result = [];
+    for (let start = 0; start < cards.length; start += groupSize) {
+      const group = cards.slice(start, start + groupSize);
+      const questions = group.flatMap(card => types.map(type => ({card, type})));
+      const ordered = spelling ? questions : shuffle(questions);
+      const remaining = new Map(group.map(card => [card, types.length]));
+      ordered.forEach((question, index) => {
+        const left = remaining.get(question.card) - 1;
+        remaining.set(question.card, left);
+        const step = index + 1;
+        result.push({...question, groupNumber:Math.floor(start / groupSize) + 1,
+          step, groupTotal:ordered.length, last:left === 0, lastInGroup:step === ordered.length});
+      });
+    }
+    return result;
   }
 
-  window.wordLabPractice = {splitPronunciation, definition, meaning, optionsPool, question, tasks, questionsPerWord};
+  window.wordLabPractice = {splitPronunciation, definition, meaning, optionsPool, question, tasks};
 })();
