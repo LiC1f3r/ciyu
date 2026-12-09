@@ -626,17 +626,24 @@
         if (view !== currentView || session !== previousSession) return;
         changeState(next => { next.active = id; });
         const practicedToday = state.daily[dateKey()] ?? {};
-        const eligible = words.map(word => material.entries.get(word)).filter(Boolean);
+        const reviewKeys = new Set(mode === 'smart' ? todayReviews().pending
+          .filter(card => card.deckId === id).map(card => itemKey(id, card.word)) : []);
+        const canPractice = word => {
+          if (!word) return false;
+          const key = itemKey(id, word);
+          return !practicedToday[key] && !reviewKeys.has(key);
+        };
+        const eligible = words.map(word => material.entries.get(word)).filter(canPractice);
         const unseen = eligible.filter(word => !state.records[itemKey(id, word)]).map(word => ({deckId:id, word}));
         const due = weak.flatMap(card => {
           const word = material.entries.get(card.word);
-          return word && !practicedToday[itemKey(id, word)] ? [{...card, word}] : [];
+          return canPractice(word) ? [{...card, word}] : [];
         });
         const remainder = state.goal - dailyCount();
         const batchSize = remainder > 0 ? remainder : state.goal;
         queue = [...due, ...unseen].slice(0, Math.max(batchSize, Math.min(due.length, 50)));
         if (mode === 'smart' && !queue.length) {
-          queue = eligible.filter(word => !practicedToday[itemKey(id, word)]).map(word => ({deckId:id, word}))
+          queue = eligible.map(word => ({deckId:id, word}))
             .sort((a,b) => (state.records[itemKey(id, a.word)]?.last ?? 0) - (state.records[itemKey(id, b.word)]?.last ?? 0)).slice(0, batchSize);
         }
         if (mode === 'plan') {
@@ -650,6 +657,7 @@
       if (!queue.length) {
         if (mode === 'review') renderReview();
         if (missing) alertUser('待练词条缺少中文释义，暂时无法出题。');
+        else if (mode === 'smart' && todayReviews().pending.some(card => card.deckId === id)) go('review');
         else if (mode !== 'review') alertUser('当前没有需要学习的单词。');
         return;
       }
