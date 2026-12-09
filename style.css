@@ -144,23 +144,15 @@ h1{font-size:clamp(1.95rem,4vw,2.58rem);font-weight:800;letter-spacing:-.038em;l
 .study-head p{color:var(--muted);font-size:.88rem}
 .study-progress{margin:0 0 19px;height:6px}
 .flashcard{position:relative;min-height:310px;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:54px 28px 36px;background:radial-gradient(ellipse at 50% 10%,#f7f2ff 0%,transparent 58%),white;text-align:center}
-.flashcard.is-open{min-height:310px}
 .card-tools{position:absolute;inset:13px 14px auto;display:flex;justify-content:flex-end;gap:5px}
 .card-kind{font-size:.8rem;color:#6041b2;font-weight:700;margin-bottom:8px}
 .flash-word{font-size:clamp(1.85rem,6vw,3.45rem);letter-spacing:-.04em;line-height:1.12;font-weight:750;max-width:100%;overflow-wrap:anywhere}
-.phonetic{min-height:1.5em;margin-top:9px;color:var(--muted);letter-spacing:.02em}
 .answer-detail{margin:18px 0 0;padding-top:14px;border-top:1px solid #ece5f7;width:100%;text-align:left;overflow-wrap:anywhere}
 .answer-detail p{white-space:pre-line;line-height:1.63}
 .answer-detail .example{color:var(--muted);margin-top:10px;font-size:.9rem}
 .study-footer{margin-top:17px;text-align:center}
 .study-footer .reveal{min-width:min(260px,100%)}
 .study-footer .keys{font-size:.85rem;color:var(--muted);margin-top:10px}
-.ratings{display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr))}
-.rating{display:flex;flex-direction:column;gap:3px;padding:10px 5px;white-space:normal;color:#5840a5;background:#eee7ff}
-.rating.again{color:#8d324a;background:#fff0f1}.rating.good{color:#23624c;background:#e8f6ee}
-.rating:hover{filter:brightness(.967)}
-.rating small{font-size:.76rem;font-weight:500}
-kbd{display:inline-block;font:inherit;border:1px solid #ded6eb;border-radius:4px;padding:0 5px;background:white}
 .study-prompt{max-width:55ch;white-space:pre-line;overflow-wrap:anywhere;font-size:1.14rem}
 .spell-form{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:18px;width:100%}
 .spell-form input{width:min(260px,100%);min-height:44px;padding:8px 13px;border:1px solid #d7c9ee;border-radius:10px;background:white}
@@ -214,7 +206,6 @@ dialog::backdrop{background:#26174569;backdrop-filter:blur(2px)}
 .quiz-card{min-height:315px;padding-top:53px}
 .quiz-card .flash-word{font-size:clamp(1.85rem,6vw,2.9rem)}
 .quiz-card .study-prompt{margin-top:3px}
-.question-example{max-width:58ch;color:var(--muted);font-size:.96rem;margin:8px 0 0;overflow-wrap:anywhere}
 .listen-prompt{display:grid;justify-items:center;gap:8px}
 .choice-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:9px;text-align:left;margin:20px auto 0}
 .choice-button{display:flex;align-items:center;gap:9px;position:relative;text-align:left;overflow-wrap:anywhere;min-height:55px;padding:10px 12px;border-radius:12px;border:1px solid #e0d8f0;background:#fdfbff;line-height:1.4}
@@ -224,11 +215,6 @@ dialog::backdrop{background:#26174569;backdrop-filter:blur(2px)}
 .choice-button.is-correct{background:#e8f7ef;border-color:#75b597;color:#205840}
 .choice-button.is-wrong{background:#fff0f3;border-color:#d693a3;color:#87384b}
 .choice-feedback{margin-left:auto;font-size:.78rem;font-weight:700;white-space:nowrap}
-.choice-images{grid-template-columns:repeat(4,minmax(0,1fr))}
-.choice-images .choice-button{display:block;padding:3px;overflow:hidden;min-height:auto}
-.choice-images .choice-number{position:absolute;inset:8px auto auto 8px;z-index:1;background:#fff;color:#452b83}
-.choice-images .choice-feedback{position:absolute;inset:auto 8px 8px auto;padding:3px 5px;border-radius:5px;background:#e8f7ef}
-.study-photo{display:block;aspect-ratio:1;width:100%;border-radius:9px;background-color:#e4dcef;background-image:url('media/study-scenes.webp');background-size:400% 400%;background-position:var(--photo-x) var(--photo-y)}
 .plan-page{max-width:960px;margin-inline:auto}
 .plan-grid{display:grid;grid-template-columns:minmax(260px,.88fr) minmax(0,1.12fr);gap:16px;align-items:start;margin-bottom:16px}
 .plan-form,.plan-summary,.plan-calendar{padding:20px 23px}
@@ -262,7 +248,7 @@ dialog::backdrop{background:#26174569;backdrop-filter:blur(2px)}
 .plan-weekday{color:var(--muted);margin-left:8px;font-size:.82rem;font-weight:400}
 .today-tag{color:var(--purple-dark);margin-left:6px;font-size:.76rem;white-space:nowrap}
 @media(max-width:785px){.main-nav a{padding-inline:7px}.hero-practice,.practice-links{gap:5px 12px}}
-@media(max-width:570px){.main-nav a{padding-inline:4px;gap:3px;font-size:.77rem}.main-nav svg{width:14px;height:14px}.hero-practice{margin-top:8px}.hero-practice .text-button{font-size:.77rem}.hero p{max-width:min(62%,22ch)}.hero h2{font-size:1.65rem}.quiz-card{padding-top:49px}.choice-images{grid-template-columns:repeat(2,minmax(0,1fr));max-width:345px}.choice-grid:not(.choice-images){grid-template-columns:1fr}.choice-button{min-height:45px}.plan-grid{grid-template-columns:1fr;gap:10px}.plan-form,.plan-summary,.plan-calendar{padding:14px}.plan-table th,.plan-table td{padding:7px 4px}.plan-weekday{display:none}.plan-today{padding:12px}.plan-summary dt{font-size:.79rem}.plan-summary dd{font-size:1.45rem}}
+@media(max-width:570px){.main-nav a{padding-inline:4px;gap:3px;font-size:.77rem}.main-nav svg{width:14px;height:14px}.hero-practice{margin-top:8px}.hero-practice .text-button{font-size:.77rem}.hero p{max-width:min(62%,22ch)}.hero h2{font-size:1.65rem}.quiz-card{padding-top:49px}.choice-grid{grid-template-columns:1fr}.choice-button{min-height:45px}.plan-grid{grid-template-columns:1fr;gap:10px}.plan-form,.plan-summary,.plan-calendar{padding:14px}.plan-table th,.plan-table td{padding:7px 4px}.plan-weekday{display:none}.plan-today{padding:12px}.plan-summary dt{font-size:.79rem}.plan-summary dd{font-size:1.45rem}}
 @media(max-width:355px){.main-nav [data-icon]{display:none}.hero-actions .button{font-size:.81rem}}
 
 .review-page .page-heading{align-items:start}
@@ -285,7 +271,6 @@ dialog::backdrop{background:#26174569;backdrop-filter:blur(2px)}
 .review-reason.missed{background:#fff2dd;color:#805221}
 .review-empty{padding:28px 10px 15px}
 .review-empty p{margin-bottom:0}
-.review-ratings{grid-template-columns:repeat(2,minmax(0,1fr))}
 
 .email-action {
   width: min(460px, calc(100% - 32px));

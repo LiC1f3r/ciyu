@@ -13,6 +13,7 @@
   const headAndPart = new RegExp(`^(.+?)\\s+(${partOfSpeech}.*)$`, 'iu');
   const joinedParts = new RegExp(`([\\p{Script=Han}；，。？！）】])\\s*(${partOfSpeech})`, 'gu');
   const hasChinese = /\p{Script=Han}/u;
+  const {splitPronunciation} = window.wordLabPractice;
 
   function textMeaning(value) {
     return value.trim().replace(joinedParts, '$1\n$2').replace(/^\.\s*/u, '');
@@ -63,9 +64,10 @@
 
   function lineEntry(line) {
     const value = line.trim();
-    const phonetic = value.match(/^([a-zà-ž][a-zà-ž\s’'\-]+?)\s*(?:\/([^/]+)\/|\[([^\]]+)\])\s*[:：]?\s*(.*)$/iu);
-    if (phonetic && !hasChinese.test(phonetic[2] ?? phonetic[3])) {
-      return [phonetic[1].trim(), textMeaning(phonetic[4]), phonetic[2] ?? phonetic[3]];
+    const headword = value.match(/^([a-zà-ž][a-zà-ž\d\s’'-]*?)\s*(?=\[|\/|[英美](?:式|音)?\s*[:：]?\s*[\[/])/iu);
+    if (headword) {
+      const {text, phonetic} = splitPronunciation(value.slice(headword[0].length));
+      if (phonetic) return [headword[1].trim(), textMeaning(text), phonetic];
     }
     const chineseAt = value.search(hasChinese);
     const head = chineseAt < 0 ? value : value.slice(0, chineseAt);
@@ -99,6 +101,14 @@
       if (current && example) {
         current[3] = [current[3], example[1]].filter(Boolean).join('\n');
         continue;
+      }
+      if (current) {
+        const {text:meaning, phonetic} = splitPronunciation(text);
+        if (phonetic) {
+          current[2] ||= phonetic;
+          if (meaning) current[1] = [current[1], textMeaning(meaning)].filter(Boolean).join('\n');
+          continue;
+        }
       }
       if (current && (startsWithPart.test(text) || /^[\p{Script=Han}（(【\[]/u.test(text))) {
         current[1] = [current[1], textMeaning(text)].filter(Boolean).join('\n');
@@ -218,7 +228,13 @@
     if (!Array.isArray(columns)) return null;
     const word = flatten(columns[0]).replace(/\s+/gu, ' ');
     if (word.length > 110 || !/^[a-zà-ž][a-zà-ž0-9\s'’.,/()&+\-–]+$|^[a-zà-ž]$/iu.test(word)) return null;
-    return [word, flatten(columns[1]).slice(0, 2600), flatten(columns[2]).replace(/^[/\[]|[/\]]$/gu, '').slice(0, 150),
+    let phonetic = flatten(columns[2]).replace(/^[/\[]|[/\]]$/gu, '');
+    const definition = flatten(columns[1]).split('\n').map(line => {
+      const info = splitPronunciation(line);
+      phonetic ||= info.phonetic;
+      return info.text;
+    }).filter(Boolean).join('\n');
+    return [word, definition.slice(0, 2600), phonetic.slice(0, 150),
       flatten(columns[3]).slice(0, 1000), flatten(columns[4]).slice(0, 1000)];
   }
 

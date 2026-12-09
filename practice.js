@@ -1,60 +1,88 @@
 (() => {
   'use strict';
 
-  const illustrations = new Map([
-    ['glacier','群山间的冰川'], ['volcano','喷出熔岩的火山'], ['telescope','夜空下的望远镜'], ['microscope','实验室里的显微镜'],
-    ['compass','地图上的指南针'], ['pyramid','沙漠中的金字塔'], ['drought','干旱开裂的土地'], ['fossil','岩石中的化石'],
-    ['hurricane','海洋上的飓风'], ['mammoth','长着弯曲象牙的猛犸象'], ['avalanche','从山坡涌下的雪崩'], ['comet','拖着亮尾的彗星'],
-    ['coral','海中的珊瑚'], ['mushroom','林地里的蘑菇'], ['butterfly','叶子上的蝴蝶'], ['planet','带光环的行星']
-  ].map(([word, description], index) => [word, {index, description}]));
+  const hasChinese = /\p{Script=Han}/u;
+  const pronunciationPattern = /^(?:(?:[英美](?:式|音)?|UK|US)\s*[:：]?\s*)?(?:\[([^\]\n]+)\]|\/([^/\n]+)\/)\s*/iu;
+  const part = /^(?:adj|adv|prep|pron|conj|interj|det|num|aux|phr|vt|vi|v|n|a)\.\s*/iu;
+  const choiceTypes = ['meaning', 'word', 'audio'];
+  const mixedTypes = [...choiceTypes, ...choiceTypes, 'spell'];
 
-  function shuffle(items) {
-    const shuffled = [...items];
-    for (let index = shuffled.length - 1; index > 0; index--) {
-      const swap = Math.floor(Math.random() * (index + 1));
-      [shuffled[index], shuffled[swap]] = [shuffled[swap], shuffled[index]];
+  function splitPronunciation(line) {
+    let text = line.trim();
+    let phonetic = '';
+    for (let match = pronunciationPattern.exec(text); match; match = pronunciationPattern.exec(text)) {
+      const sound = (match[1] ?? match[2]).trim();
+      if (hasChinese.test(sound)) break;
+      phonetic ||= sound;
+      text = text.slice(match[0].length).replace(/^[:：]\s*/u, '');
     }
-    return shuffled;
+    return {text, phonetic};
   }
 
-  function forWord(word) { return illustrations.get(word[0].toLowerCase()); }
+  function definition(word) {
+    return (word[1] || '').split('\n')
+      .map(line => splitPronunciation(line).text)
+      .filter(line => hasChinese.test(line))
+      .join('\n');
+  }
 
   function meaning(word) {
-    const line = (word[1] || '').split('\n').find(text => /\p{L}/u.test(text));
-    if (!line) return '';
-    const clean = line.trim().replace(/^(?:adj|adv|prep|pron|conj|vt|vi|v|n|a)\.\s*/iu, '');
-    return clean.length > 126 ? `${clean.slice(0, 125)}…` : clean;
+    const line = definition(word).split('\n')[0].replace(part, '');
+    return line.length > 126 ? `${line.slice(0, 125)}…` : line;
   }
 
-  function optionsFor(word, pool, type) {
-    const clue = type === 'meaning' ? meaning : item => item[0];
-    const shown = clue(word);
-    if (!shown) return null;
-    const key = text => text.toLowerCase().replace(/[\p{P}\s]/gu, '');
-    const choices = [{label:shown, correct:true}];
-    const used = new Set([key(shown)]);
-    const seenMeanings = new Set([key(meaning(word))]);
-    for (const item of shuffle(pool)) {
-      const label = clue(item);
-      const signature = key(meaning(item));
-      if (!label || !signature || used.has(key(label)) || seenMeanings.has(signature) || item[0].toLowerCase() === word[0].toLowerCase()) continue;
+  function key(text) {
+    return text.toLowerCase().replace(/[\p{P}\s]/gu, '');
+  }
+
+  function optionsPool(words) {
+    return words.flatMap(word => {
+      const clue = meaning(word);
+      return clue ? [{word:word[0], clue, signature:key(clue)}] : [];
+    });
+  }
+
+  function shuffle(items) {
+    const mixed = [...items];
+    for (let index = mixed.length - 1; index > 0; index--) {
+      const swap = Math.floor(Math.random() * (index + 1));
+      [mixed[index], mixed[swap]] = [mixed[swap], mixed[index]];
+    }
+    return mixed;
+  }
+
+  function question(word, pool, type) {
+    const clue = meaning(word);
+    const target = type === 'word' ? word[0] : clue;
+    const choices = [{label:target, correct:true}];
+    const labels = new Set([key(target)]);
+    const meanings = new Set([key(clue)]);
+    const start = Math.floor(Math.random() * pool.length);
+    for (let offset = 0; offset < pool.length && choices.length < 4; offset++) {
+      const item = pool[(start + offset) % pool.length];
+      const label = type === 'word' ? item.word : item.clue;
+      const signature = key(label);
+      if (item.word.toLowerCase() === word[0].toLowerCase() || labels.has(signature) || meanings.has(item.signature)) continue;
       choices.push({label, correct:false});
-      used.add(key(label));
-      seenMeanings.add(signature);
-      if (choices.length === 4) break;
+      labels.add(signature);
+      meanings.add(item.signature);
     }
-    return choices.length > 1 ? {type, choices:shuffle(choices)} : null;
+    return {type, clue, choices:shuffle(choices)};
   }
 
-  function question(word, pool, index, mode) {
-    const picture = forWord(word);
-    if (picture && mode !== 'listen') {
-      const other = shuffle([...illustrations.values()].filter(photo => photo !== picture)).slice(0, 3);
-      return {type:'image', choices:shuffle([picture,...other].map(photo => ({photo, correct:photo === picture})))};
+  function tasks(cards, mode) {
+    const types = mode === 'spell' ? ['spell'] : choiceTypes.includes(mode) ? [mode, mode] : mixedTypes;
+    const result = [];
+    const groupSize = 5;
+    for (let start = 0; start < cards.length; start += groupSize) {
+      const group = cards.slice(start, start + groupSize);
+      types.forEach((type, index) => {
+        const last = index === types.length - 1;
+        for (const card of group) result.push({card, type, last});
+      });
     }
-    if (!meaning(word) && mode !== 'listen') return null;
-    return optionsFor(word, pool, mode === 'listen' ? 'audio' : ['meaning', 'word', 'audio'][index % 3]);
+    return result;
   }
 
-  window.wordLabPractice = {forWord, question, shuffle};
+  window.wordLabPractice = {splitPronunciation, definition, meaning, optionsPool, question, tasks};
 })();

@@ -216,7 +216,7 @@
     main.innerHTML = `<div class="page-heading"><h1>今日学习</h1><span class="date-pill">${richLabel('calendar', safe(date))}</span></div>
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-content"><span class="hero-label">${richLabel('book', safe(book.name))}</span>
-          <h2 id="hero-title">今天背单词</h2><p>用图片、例句和发音辨认单词，答错的词会安排复习。</p>
+          <h2 id="hero-title">今天背单词</h2><p>英选中、中选英、听音选中文各练两遍，再拼写英文。</p>
           <div class="hero-actions"><button class="button primary" data-action="${plan?.left ? 'plan-start' : 'start'}" data-id="${book.id}">${richLabel('layers', plan?.left ? '开始今日新词' : '开始背词')}</button><a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '安排学习计划')}</a></div>
           <div class="hero-practice">${practiceButtons(book)}</div>
         </div><div class="hero-visual" aria-hidden="true"><img src="media/flashcards.webp" alt="" width="500" height="350"></div>
@@ -383,7 +383,7 @@
 
   function renderSaved() {
     view.items = savedItems();
-    main.innerHTML = `<div class="subpage"><div class="page-heading"><div><h1>生词本</h1><p>已收藏 ${number.format(view.items.length)} 词</p></div><button class="button primary" data-action="saved-start" ${view.items.length ? '' : 'disabled'}>${richLabel('layers', '复习生词')}</button></div>${view.items.length ? `<section class="panel word-list"><div class="section-heading"><h2>收藏的单词</h2>${searchMarkup()}</div><div id="word-results"></div></section>` : `<div class="panel empty"><span class="deck-badge">${icon('bookmark')}</span><h2>还没有收藏的单词</h2><p>在闪卡或词书里点收藏，就能在这里集中复习。</p><a class="button secondary" href="#library">打开词书</a></div>`}</div>`;
+    main.innerHTML = `<div class="subpage"><div class="page-heading"><div><h1>生词本</h1><p>已收藏 ${number.format(view.items.length)} 词</p></div><button class="button primary" data-action="saved-start" ${view.items.length ? '' : 'disabled'}>${richLabel('layers', '复习生词')}</button></div>${view.items.length ? `<section class="panel word-list"><div class="section-heading"><h2>收藏的单词</h2>${searchMarkup()}</div><div id="word-results"></div></section>` : `<div class="panel empty"><span class="deck-badge">${icon('bookmark')}</span><h2>还没有收藏的单词</h2><p>在练习或词书里点收藏，就能在这里集中复习。</p><a class="button secondary" href="#library">打开词书</a></div>`}</div>`;
     if (view.items.length) renderWordResults();
   }
 
@@ -492,14 +492,52 @@
     speechSynthesis.speak(speech);
   }
 
-  function currentCard() { return session?.queue[session.index]; }
+  function currentTask() { return session?.tasks[session.index]; }
+
+  function currentCard() { return currentTask()?.card; }
 
   const practice = window.wordLabPractice;
+  const practiceLabels = {meaning:'英语选中文', word:'中文选英语', audio:'听音选中文', spell:'看中文，拼写英文'};
 
   function practiceButtons(book) {
-    const modes = [['image', '看图记词'], ['listen', '听音辨词'], ['spell', '拼写练习'], ['flash', '闪卡练习']];
-    return modes.filter(([mode]) => mode !== 'image' || !book.words || book.words.some(practice.forWord)).map(([mode, label]) =>
+    return Object.entries({...practiceLabels, spell:'拼写练习'}).map(([mode, label]) =>
       `<button class="text-button" data-action="${mode}" data-id="${book.id}">${label}</button>`).join('');
+  }
+
+  async function referenceWords() {
+    const references = new Map();
+    for (const result of await Promise.allSettled(decks.map(bookWords))) {
+      if (result.status !== 'fulfilled') continue;
+      for (const word of result.value) {
+        const key = word[0].toLowerCase();
+        if (!references.has(key) && practice.definition(word)) references.set(key, word);
+      }
+    }
+    return references;
+  }
+
+  async function studyMaterial(words, mode) {
+    const entries = new Map([...new Set(words)].map(word => [word, practice.definition(word) ? word : null]));
+    const missing = [...entries].filter(([, word]) => !word);
+    let pool = practice.optionsPool([...entries.values()].filter(Boolean));
+    const needsOptions = mode !== 'spell' && new Set(pool.map(option => option.signature)).size < 4;
+    if (missing.length || needsOptions) {
+      const references = await referenceWords();
+      for (const [word] of missing) {
+        const found = references.get(word[0].toLowerCase());
+        if (found) entries.set(word, [word[0], found[1], word[2] || found[2], word[3] || found[3], word[3] ? word[4] : found[4]]);
+      }
+      pool = practice.optionsPool([...entries.values()].filter(Boolean));
+      if (needsOptions) pool.push(...practice.optionsPool([...references.values()]));
+    }
+    return {entries, pool};
+  }
+
+  function beginPractice({mode, id, title, pool}, queue) {
+    session = {mode, id, title, queue, pool, tasks:practice.tasks(queue, mode),
+      index:0, feedback:null, wrong:new Set(), correct:0, missed:[]};
+    renderStudy();
+    window.scrollTo(0, 0);
   }
 
   async function start(mode, id, button) {
@@ -509,23 +547,32 @@
     try {
       state = readState();
       const book = getBook(id);
-      let queue = [], title = '', pool = [];
-      if (mode === 'review') { title = '每日复习'; queue = await resolveReviewWords(todayReviews().pending); }
-      else if (mode === 'saved') { title = '生词复习'; queue = savedItems().slice(0, 50); }
-      else if (book) {
+      let queue = [], title = '', material;
+      if (mode === 'review' || mode === 'saved') {
+        title = mode === 'review' ? '每日复习' : '生词复习';
+        const pending = await resolveReviewWords(mode === 'review' ? todayReviews().pending : savedItems());
+        material = await studyMaterial(pending.map(card => card.word), mode);
+        queue = pending.flatMap(card => {
+          const word = material.entries.get(card.word);
+          return word ? [{...card, word}] : [];
+        });
+        if (mode === 'saved') queue = queue.slice(0, 50);
+      } else if (book) {
         const words = await bookWords(book);
+        const weak = mode === 'plan' ? [] : await resolveReviewWords(spacedReviewItems().filter(item => belongsToBook(item, id)));
+        material = await studyMaterial([...words, ...weak.map(card => card.word)], mode);
         if (view !== currentView || session !== previousSession) return;
         changeState(next => { next.active = id; });
-        pool = words;
-        const weak = mode === 'plan' ? [] : await resolveReviewWords(spacedReviewItems().filter(item => belongsToBook(item, id)));
-        const isSpelling = mode === 'spell';
-        const eligible = mode === 'image' ? words.filter(practice.forWord) : isSpelling ? words.filter(word => word[1]) : words;
+        const eligible = words.map(word => material.entries.get(word)).filter(Boolean);
         const unseen = eligible.filter(word => !state.records[itemKey(id, word)]).map(word => ({deckId:id, word}));
-        const due = weak.filter(item => mode === 'image' ? practice.forWord(item.word) : !isSpelling || item.word[1]);
+        const due = weak.flatMap(card => {
+          const word = material.entries.get(card.word);
+          return word ? [{...card, word}] : [];
+        });
         const remainder = state.goal - dailyCount();
         const batchSize = remainder > 0 ? remainder : state.goal;
         queue = [...due, ...unseen].slice(0, Math.max(batchSize, Math.min(due.length, 50)));
-        if ((isSpelling || mode === 'image' || mode === 'listen') && !queue.length) {
+        if (Object.hasOwn(practiceLabels, mode) && !queue.length) {
           queue = eligible.map(word => ({deckId:id, word})).sort((a,b) => (state.records[itemKey(id, a.word)]?.last ?? 0) - (state.records[itemKey(id, b.word)]?.last ?? 0)).slice(0, batchSize);
         }
         if (mode === 'plan') {
@@ -535,48 +582,47 @@
         title = book.name;
       }
       if (view !== currentView || session !== previousSession) return;
+      const missing = material ? [...material.entries.values()].filter(word => !word).length : 0;
       if (!queue.length) {
         if (mode === 'review') renderReview();
-        else alertUser(mode === 'spell' ? '这里没有带释义的单词可用于拼写。' : '当前没有需要学习的单词。');
+        if (missing) alertUser('待练词条缺少中文释义，暂时无法出题。');
+        else if (mode !== 'review') alertUser('当前没有需要学习的单词。');
         return;
       }
-      session = {mode, id, title, queue, pool:pool.length ? pool : queue.map(card => card.word), index:0, revealed:false, feedback:null, correct:0, again:0, missed:[]};
-      renderStudy();
-      window.scrollTo(0, 0);
+      if (mode !== 'spell' && new Set(material.pool.map(option => option.signature)).size < 2) {
+        alertUser('暂时无法加载中文选项，请稍后重试。');
+        return;
+      }
+      beginPractice({mode, id, title, pool:material.pool}, queue);
+      if (missing) alertUser(`${missing} 个词条缺少中文释义，已跳过。`);
     } catch (error) { alertUser(error.message); }
     finally { if (button?.isConnected) button.disabled = false; }
   }
 
-  function formatInterval(days) { return days ? `${days} 天后` : '5 分钟后'; }
-
   function scheduleFor(item, grade, records = state.records) {
     const previous = records[itemKey(item.deckId, item.word)]?.stage ?? -1;
     if (grade === 'again') return {stage:-1, days:0};
-    if (grade === 'hard') return {stage:Math.max(-1, previous - 1), days:1};
     const stage = Math.min(stages.length - 1, previous + 1);
     return {stage, days:stages[stage]};
   }
 
   function answerDetail(word) {
-    return `<div class="answer-detail" id="card-answer"><p>${safe(word[1] || '这条单词还没有释义。')}</p>${word[3] ? `<p class="example"><span lang="en">${safe(word[3])}</span>${word[4] ? `<br>${safe(word[4])}` : ''}</p>` : ''}</div>`;
+    return `<div class="answer-detail" id="card-answer"><p>${safe(practice.definition(word))}</p>${word[3] ? `<p class="example"><span lang="en">${safe(word[3])}</span>${word[4] ? `<br>${safe(word[4])}` : ''}</p>` : ''}</div>`;
   }
 
   function studyFrame(card, label, body, footer, options = {}) {
     const {word, deckId} = card;
-    const total = session.queue.length;
+    const total = session.tasks.length;
     const pronunciation = options.hideSound ? '' : `<button class="icon-button" data-action="study-sound" aria-label="发音" title="发音">${icon('sound')}</button>`;
-    main.innerHTML = `<div class="study"><div class="study-head"><button class="button outline" data-action="exit">退出练习</button><div><h1>${safe(session.title)}</h1><p>${label} · ${session.index + 1} / ${total}</p></div></div>
+    main.innerHTML = `<div class="study"><div class="study-head"><button class="button outline" data-action="exit">退出练习</button><div><h1>${safe(session.title)}</h1><p>${label} · 第 ${session.index + 1} / ${total} 题</p></div></div>
       <div class="progress-track study-progress" role="progressbar" aria-label="本组学习进度" aria-valuenow="${session.index}" aria-valuemin="0" aria-valuemax="${total}"><span class="progress-fill" style="width:${session.index / total * 100}%"></span></div>
       <section class="panel flashcard ${options.extraClass ?? ''}" aria-label="单词卡片"><div class="card-tools">${pronunciation}${bookmarkButton(deckId, word)}</div>${body}</section><div class="study-footer">${footer}</div></div>`;
   }
 
   function studyChoice(option, index, question, feedback) {
     const result = feedback ? option.correct ? ' is-correct' : feedback.choice === index ? ' is-wrong' : '' : '';
-    const content = option.photo
-      ? `<span class="study-photo" aria-hidden="true" style="--photo-x:${(option.photo.index % 4) * 100 / 3}%;--photo-y:${Math.floor(option.photo.index / 4) * 100 / 3}%"></span>`
-      : `<span ${question.type === 'meaning' ? '' : 'lang="en"'}>${safe(option.label)}</span>`;
-    const label = option.photo ? `aria-label="${index + 1}. ${safe(option.photo.description)}"` : '';
-    return `<button class="choice-button${result}" data-action="choice" data-index="${index}" ${label} ${feedback ? 'disabled' : ''}><span class="choice-number">${index + 1}</span>${content}${feedback && option.correct ? '<span class="choice-feedback">正确答案</span>' : ''}</button>`;
+    const language = question.type === 'word' ? 'en' : 'zh-CN';
+    return `<button class="choice-button${result}" data-action="choice" data-index="${index}" ${feedback ? 'disabled' : ''}><span class="choice-number">${index + 1}</span><span lang="${language}">${safe(option.label)}</span>${feedback && option.correct ? '<span class="choice-feedback">正确答案</span>' : ''}</button>`;
   }
 
   function renderQuiz(card, question) {
@@ -584,42 +630,35 @@
     const feedback = session.feedback;
     const audio = question.type === 'audio';
     const review = session.mode === 'review';
-    const title = {image:'看英文，选图片', meaning:'看英文，选释义', word:'看释义，选英文', audio:'听发音，选英文'}[question.type];
     const wordPrompt = `<div class="flash-word" lang="en">${safe(word[0])}</div>`;
     let prompt = wordPrompt;
-    if (question.type === 'word' && !feedback) prompt = `<p class="study-prompt">${safe(word[1])}</p>`;
-    if (audio && !feedback) prompt = `<div class="listen-prompt"><button class="button primary" data-action="study-sound">${richLabel('sound', '播放发音')}</button>${session.audioHint ? wordPrompt : '<button class="text-button" data-action="audio-hint">显示单词</button>'}</div>`;
-    const example = !feedback && word[3] && ['image', 'meaning'].includes(question.type) ? `<p class="question-example" lang="en">${safe(word[3])}</p>` : '';
-    const body = `<span class="card-kind">${title}</span>${prompt}${example}<div class="choice-grid ${question.type === 'image' ? 'choice-images' : ''}">${question.choices.map((option, index) => studyChoice(option, index, question, feedback)).join('')}</div>
+    if (question.type === 'word' && !feedback) prompt = `<p class="study-prompt">${safe(question.clue)}</p>`;
+    if (audio && !feedback) prompt = `<div class="listen-prompt"><button class="button primary" data-action="study-sound">${richLabel('sound', '播放发音')}</button></div>`;
+    const body = `<span class="card-kind">${practiceLabels[question.type]}</span>${prompt}<div class="choice-grid">${question.choices.map((option, index) => studyChoice(option, index, question, feedback)).join('')}</div>
       ${feedback ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '答对了' : review ? '这次没答对，明天继续复习' : '这次没答对，稍后再练'}</p>${answerDetail(word)}` : ''}`;
-    const footer = feedback ? '<button class="button primary reveal" data-action="advance">下一词</button>' : '<button class="text-button" data-action="choice-skip">不认识，查看答案</button><p class="keys">可用数字键选择</p>';
-    studyFrame(card, review ? reviewReasons[card.reason] : '辨认练习', body, footer, {hideSound:audio && !feedback, extraClass:'quiz-card'});
+    const footer = feedback ? '<button class="button primary reveal" data-action="advance">下一题</button>' : '<button class="text-button" data-action="choice-skip">不认识，查看答案</button><p class="keys">可用数字键选择</p>';
+    studyFrame(card, review ? reviewReasons[card.reason] : '选择练习', body, footer, {hideSound:!feedback && question.type !== 'meaning', extraClass:'quiz-card'});
     if (feedback) main.querySelector('[data-action="advance"]')?.focus({preventScroll:true});
   }
 
   function renderStudy() {
-    const card = currentCard();
-    if (!card) { renderSummary(); return; }
+    const task = currentTask();
+    if (!task) { renderSummary(); return; }
+    const {card, type} = task;
     const {word} = card;
-    const open = session.revealed;
     const feedback = session.feedback;
-    const spelling = session.mode === 'spell';
-    if (!spelling && session.mode !== 'flash') {
-      if (session.question === undefined) session.question = practice.question(word, session.pool, session.index, session.mode);
-      if (session.question) { renderQuiz(card, session.question); return; }
+    if (type !== 'spell') {
+      session.question ??= practice.question(word, session.pool, type);
+      renderQuiz(card, session.question);
+      return;
     }
-    const front = spelling ? `<p class="study-prompt">${safe(word[1])}</p>
-      ${feedback ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '拼写正确' : '正确拼写'} · <span lang="en">${safe(word[0])}</span></p>` : '<form class="spell-form" id="spell-form"><input id="spell-input" aria-label="输入英文单词" placeholder="输入英文单词" autocapitalize="none" autocomplete="off" spellcheck="false" lang="en" required><button class="button primary" type="submit">检查拼写</button></form>'}` :
-      `<div class="flash-word" lang="en">${safe(word[0])}</div><p class="phonetic" lang="en">${word[2] ? `/${safe(word[2])}/` : ''}</p>${open ? answerDetail(word) : ''}`;
-    const review = session.mode === 'review';
-    const ratings = review ? [['again', '没记住', '明天再复习', '1'], ['good', '记住了', '完成词条', '3']]
-      : [['again', '忘了', '', '1'], ['hard', '有点难', '', '2'], ['good', '记住了', '', '3']];
-    const buttons = spelling ? (feedback ? '<button class="button primary reveal" data-action="advance">继续</button>' : '<button class="text-button" data-action="spell-skip">想不起来，查看答案</button>') : (open ? `<div class="ratings ${review ? 'review-ratings' : ''}">${ratings.map(([value, label, detail]) => `<button class="button rating ${value}" data-action="grade" data-grade="${value}">${label}<small>${detail || formatInterval(scheduleFor(card, value).days)}</small></button>`).join('')}</div><p class="keys">键盘快捷键 ${ratings.map(rating => `<kbd>${rating[3]}</kbd>`).join(' ')}</p>` : '<button class="button primary reveal" data-action="reveal" aria-expanded="false">显示释义</button><p class="keys"><kbd>Space</kbd> 翻卡</p>');
-    const body = `<span class="card-kind">${spelling ? '看释义，写单词' : open ? '单词释义' : '回想这个词的意思'}</span>${front}`;
-    studyFrame(card, review ? reviewReasons[card.reason] : spelling ? '拼写练习' : '闪卡练习', body, buttons, {hideSound:spelling && !feedback, extraClass:open ? 'is-open' : ''});
-    if (spelling && !feedback) document.querySelector('#spell-input')?.focus({preventScroll:true});
-    if (spelling && feedback) main.querySelector('[data-action="advance"]')?.focus({preventScroll:true});
-    if (!spelling && open) main.querySelector('[data-grade="again"]')?.focus({preventScroll:true});
+    const answer = feedback
+      ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '拼写正确' : '正确拼写'} · <span lang="en">${safe(word[0])}</span></p>`
+      : '<form class="spell-form" id="spell-form"><input id="spell-input" aria-label="输入英文单词" placeholder="输入英文单词" autocapitalize="none" autocomplete="off" spellcheck="false" lang="en" required><button class="button primary" type="submit">检查拼写</button></form>';
+    const body = `<span class="card-kind">${practiceLabels.spell}</span><p class="study-prompt">${safe(practice.meaning(word))}</p>${answer}`;
+    const footer = feedback ? '<button class="button primary reveal" data-action="advance">下一题</button>' : '<button class="text-button" data-action="spell-skip">想不起来，查看答案</button>';
+    studyFrame(card, session.mode === 'review' ? reviewReasons[card.reason] : '拼写练习', body, footer, {hideSound:!feedback});
+    main.querySelector(feedback ? '[data-action="advance"]' : '#spell-input')?.focus({preventScroll:true});
   }
 
   function recordGrade(grade) {
@@ -644,7 +683,7 @@
       if (review) next.reviews[key] = {day, failed, reason:card.reason};
     })) return false;
     if (alreadyReviewed) { alertUser('这条单词今天已经复习过。'); advance(); return false; }
-    if (failed) { session.again++; session.missed.push(card); }
+    if (failed) session.missed.push(card);
     if (grade === 'good') session.correct++;
     return true;
   }
@@ -654,31 +693,34 @@
     if (!card || session.feedback) return;
     const canonical = input => input.trim().toLowerCase().replace(/\s+/gu, ' ').replace(/’/gu, "'");
     const correct = canonical(value) === canonical(card.word[0]);
-    if (!recordGrade(correct ? 'good' : 'again')) return;
-    session.feedback = {correct};
-    renderStudy();
+    answer({correct});
   }
 
   function answerChoice(choice) {
     if (!session?.question || session.feedback) return;
     const correct = Boolean(session.question.choices[choice]?.correct);
-    if (!recordGrade(correct ? (session.audioHint ? 'hard' : 'good') : 'again')) return;
-    if (correct && session.audioHint) session.correct++;
-    session.feedback = {choice, correct};
+    answer({choice, correct});
+  }
+
+  function answer(feedback) {
+    const {card, last} = currentTask();
+    const failed = !feedback.correct || session.wrong.has(card);
+    if (last && !recordGrade(failed ? 'again' : 'good')) return;
+    if (failed) session.wrong.add(card);
+    session.feedback = feedback;
     renderStudy();
   }
 
   function advance() {
     session.index++;
-    session.revealed = false;
     session.feedback = null;
     session.question = undefined;
-    session.audioHint = false;
     renderStudy();
   }
 
   function renderSummary() {
-    const {mode, id, queue, again, correct} = session;
+    const {mode, id, queue, missed, correct} = session;
+    const again = missed.length;
     if (mode === 'review') {
       const {pending, done} = todayReviews();
       const failures = done.filter(item => item.failed).length;
@@ -690,7 +732,7 @@
     const nextAction = {plan:'plan-start', smart:'start'}[mode] ?? mode;
     const hasPlanWork = mode === 'plan' && savedPlanToday(getBook(id))?.left;
     const exit = mode === 'plan' ? `<a class="button outline" href="#plan/${id}">返回学习计划</a>` : '<button class="button outline" data-action="exit">结束练习</button>';
-    main.innerHTML = `<div class="study"><div class="panel empty"><span class="deck-badge">${icon('check')}</span><h1>完成这组练习</h1><p>本组 ${queue.length} 词 · ${mode === 'spell' ? '拼写正确' : '答对或记住'} ${correct} 词 · ${again} 词需要再练</p><div class="result-actions">${exit}${again ? '<button class="button primary" data-action="retry">再练没记住的词</button>' : id && (mode !== 'plan' || hasPlanWork) ? `<button class="button primary" data-action="${nextAction}" data-id="${id}">${mode === 'plan' ? '继续今日新词' : '再学一组'}</button>` : ''}</div></div></div>`;
+    main.innerHTML = `<div class="study"><div class="panel empty"><span class="deck-badge">${icon('check')}</span><h1>完成这组练习</h1><p>本组 ${queue.length} 词 · ${mode === 'spell' ? '拼写正确' : '全部答对'} ${correct} 词 · ${again} 词需要再练</p><div class="result-actions">${exit}${again ? '<button class="button primary" data-action="retry">再练没记住的词</button>' : id && (mode !== 'plan' || hasPlanWork) ? `<button class="button primary" data-action="${nextAction}" data-id="${id}">${mode === 'plan' ? '继续今日新词' : '再学一组'}</button>` : ''}</div></div></div>`;
     main.querySelector('[data-action="exit"]')?.focus({preventScroll:true});
   }
 
@@ -875,15 +917,7 @@
 
   async function fillMeanings(words) {
     if (!words.some(word => !word[1])) return 0;
-    const references = new Map();
-    const results = await Promise.allSettled(decks.map(bookWords));
-    for (const result of results) {
-      if (result.status !== 'fulfilled') continue;
-      for (const word of result.value) {
-        const key = word[0].toLowerCase();
-        if (!references.has(key)) references.set(key, word);
-      }
-    }
+    const references = await referenceWords();
     let filled = 0;
     for (const word of words) {
       const reference = references.get(word[0].toLowerCase());
@@ -918,8 +952,8 @@
       const filled = await fillMeanings(result.words);
       if (request !== importRequest || !dialog.open) return;
       imported = result.words;
-      const missing = result.words.filter(word => !word[1]).length;
-      const details = [`${number.format(imported.length)} 词可导入`, result.duplicates ? `合并 ${result.duplicates} 个重复词` : '', result.rejected ? `跳过 ${result.rejected} 条无法识别的记录` : '', filled ? `补全 ${filled} 条释义` : '', missing ? `${missing} 词暂无释义` : ''].filter(Boolean);
+      const missing = result.words.filter(word => !practice.definition(word)).length;
+      const details = [`${number.format(imported.length)} 词可导入`, result.duplicates ? `合并 ${result.duplicates} 个重复词` : '', result.rejected ? `跳过 ${result.rejected} 条无法识别的记录` : '', filled ? `补全 ${filled} 条释义` : '', missing ? `${missing} 词暂无中文释义` : ''].filter(Boolean);
       preview.innerHTML = `<p>${details.join(' · ')}</p>${imported.slice(0, 3).map(word => `<div class="preview-note"><strong lang="en">${safe(word[0])}</strong>${word[1] ? `<div>${safe(word[1])}</div>` : ''}</div>`).join('')}`;
       saveButton.disabled = false;
     } catch (error) {
@@ -954,7 +988,7 @@
   }
 
   function openHelp() {
-    openDialog('词库来源与使用帮助', `<ul class="help-list"><li>辨认练习结合例句、双向选择和听音。有配图的词可以看图练习。发音由浏览器提供。</li><li>每日复习按本地日期安排。昨天背过的词进入今天的复习，错词从次日起继续出现，漏做的词保留在待办。</li><li>上传 Word（.docx）、TXT 或直接粘贴单词笔记。词书、收藏、进度和计划保存在当前浏览器。</li><li>托福和 SAT 开源备考词表与例句来自 <a href="https://github.com/KyleBing/english-vocabulary/tree/731240a848dca14e2cf17510f384312b788863c1" target="_blank" rel="noopener">KyleBing/english-vocabulary</a>（<a href="data/VOCABULARY-LICENSE.txt" target="_blank" rel="noopener">BSD 许可</a>），释义结合 <a href="https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a" target="_blank" rel="noopener">ECDICT</a>（<a href="data/ECDICT-LICENSE.txt" target="_blank" rel="noopener">MIT 许可</a>）。</li><li>导入功能使用 <a href="vendor/fflate-LICENSE.txt" target="_blank" rel="noopener">fflate</a> 和 <a href="vendor/SheetJS-LICENSE.txt" target="_blank" rel="noopener">SheetJS Community Edition</a>。</li></ul>`);
+    openDialog('词库来源与使用帮助', `<ul class="help-list"><li>综合练习和每日复习中，每个词先做两轮英选中、中选英、听音选中文，再看中文拼写英文。完成一词的全部题目后计入进度。发音由浏览器提供。</li><li>每日复习按本地日期安排。昨天背过的词进入今天的复习，错词从次日起继续出现，漏做的词保留在待办。</li><li>上传 Word（.docx）、TXT 或直接粘贴单词笔记。词书、收藏、进度和计划保存在当前浏览器。</li><li>托福和 SAT 开源备考词表与例句来自 <a href="https://github.com/KyleBing/english-vocabulary/tree/731240a848dca14e2cf17510f384312b788863c1" target="_blank" rel="noopener">KyleBing/english-vocabulary</a>（<a href="data/VOCABULARY-LICENSE.txt" target="_blank" rel="noopener">BSD 许可</a>），释义结合 <a href="https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a" target="_blank" rel="noopener">ECDICT</a>（<a href="data/ECDICT-LICENSE.txt" target="_blank" rel="noopener">MIT 许可</a>）。</li><li>导入功能使用 <a href="vendor/fflate-LICENSE.txt" target="_blank" rel="noopener">fflate</a> 和 <a href="vendor/SheetJS-LICENSE.txt" target="_blank" rel="noopener">SheetJS Community Edition</a>。</li></ul>`);
   }
 
   function openGoal() {
@@ -1000,7 +1034,7 @@
     }
     const button = event.target.closest('[data-action]');
     if (!button || button.disabled) return;
-    const {action, id, index, grade} = button.dataset;
+    const {action, id, index} = button.dataset;
     switch (action) {
       case 'import': openImport(); break;
       case 'about': openHelp(); break;
@@ -1017,8 +1051,7 @@
       case 'close': dialog.close(); break;
       case 'choose-file': document.querySelector('#book-file').click(); break;
       case 'start': start('smart', id, button); break;
-      case 'flash': case 'image': case 'listen': start(action, id, button); break;
-      case 'spell': start('spell', id, button); break;
+      case 'meaning': case 'word': case 'audio': case 'spell': start(action, id, button); break;
       case 'review': start('review', null, button); break;
       case 'saved-start': start('saved', null, button); break;
       case 'exit': renderRoute(); break;
@@ -1033,16 +1066,12 @@
       case 'plan-prev': view.planPage--; renderPlanOutput(); break;
       case 'plan-next': view.planPage++; renderPlanOutput(); break;
       case 'plan-start': start('plan', id, button); break;
-      case 'reveal': session.revealed = true; renderStudy(); break;
-      case 'grade': if (session.revealed && recordGrade(grade)) advance(); break;
       case 'choice': answerChoice(Number(index)); break;
       case 'choice-skip': answerChoice(-1); break;
-      case 'audio-hint': session.audioHint = true; renderStudy(); break;
       case 'spell-skip': answerSpelling(''); break;
       case 'advance': advance(); break;
       case 'retry':
-        session = {...session, queue:session.missed, index:0, revealed:false, feedback:null, question:undefined, audioHint:false, correct:0, again:0, missed:[]};
-        renderStudy();
+        beginPractice(session, session.missed);
         break;
       case 'remove-book': askDelete(id); break;
       case 'confirm-delete': deleteBook(id, button); break;
@@ -1079,16 +1108,13 @@
   });
 
   document.addEventListener('keydown', event => {
-    if (!currentCard() || session.mode === 'spell' || dialog.open || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!currentCard() || dialog.open || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.target.closest?.('input,textarea,select,[contenteditable],a')) return;
     if (session.question && !session.feedback && /^[1-4]$/u.test(event.key)) {
       event.preventDefault();
       main.querySelector(`[data-action="choice"][data-index="${Number(event.key) - 1}"]`)?.click();
       return;
     }
-    if (event.key === ' ' && !session.revealed && !event.target.closest?.('button')) { event.preventDefault(); main.querySelector('[data-action="reveal"]')?.click(); }
-    const grade = {'1':'again', '2':'hard', '3':'good'}[event.key];
-    if (session.revealed && grade) { event.preventDefault(); main.querySelector(`[data-grade="${grade}"]`)?.click(); }
   });
 
   dialog.addEventListener('close', () => { clearTimeout(pasteTimeout); importRequest++; imported = null; });
