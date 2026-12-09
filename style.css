@@ -149,7 +149,10 @@ h1{font-size:clamp(1.95rem,4vw,2.58rem);font-weight:800;letter-spacing:-.038em;l
 .flash-word{font-size:clamp(1.85rem,6vw,3.45rem);letter-spacing:-.04em;line-height:1.12;font-weight:750;max-width:100%;overflow-wrap:anywhere}
 .answer-detail{margin:18px 0 0;padding-top:14px;border-top:1px solid #ece5f7;width:100%;text-align:left;overflow-wrap:anywhere}
 .answer-detail p{white-space:pre-line;line-height:1.63}
-.answer-detail .example{color:var(--muted);margin-top:10px;font-size:.9rem}
+.answer-phonetic{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-bottom:8px}
+.answer-meta-label{color:var(--purple-dark);font-size:.84rem;font-weight:700}
+.answer-example{margin-top:12px}
+.answer-example .example-translation{color:var(--muted);margin-top:3px;font-size:.9rem}
 .study-footer{margin-top:17px;text-align:center}
 .study-footer .reveal{min-width:min(260px,100%)}
 .study-footer .keys{font-size:.85rem;color:var(--muted);margin-top:10px}

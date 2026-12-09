@@ -504,13 +504,31 @@
       `<button class="text-button" data-action="${mode}" data-id="${book.id}">${label}</button>`).join('');
   }
 
+  function phoneticFor(word) {
+    const field = (word[2] || '').trim().replace(/^[/\[]|[/\]]$/gu, '').trim();
+    if (field) return field;
+    for (const line of (word[1] || '').split('\n')) {
+      const {phonetic} = practice.splitPronunciation(line);
+      if (phonetic) return phonetic;
+    }
+    return '';
+  }
+
+  function withAnswerDetails(word, reference) {
+    const example = word[3]?.trim() ? word : reference;
+    return [word[0], word[1], phoneticFor(word) || phoneticFor(reference), example[3], example[4]];
+  }
+
   async function referenceWords() {
     const references = new Map();
     for (const result of await Promise.allSettled(decks.map(bookWords))) {
       if (result.status !== 'fulfilled') continue;
       for (const word of result.value) {
         const key = word[0].toLowerCase();
-        if (!references.has(key) && practice.definition(word)) references.set(key, word);
+        if (!practice.definition(word)) continue;
+        const existing = references.get(key);
+        if (!existing) references.set(key, word);
+        else if (!existing[2] || !existing[3]) references.set(key, withAnswerDetails(existing, word));
       }
     }
     return references;
@@ -521,16 +539,21 @@
     const missing = [...entries].filter(([, word]) => !word);
     let pool = practice.optionsPool([...entries.values()].filter(Boolean));
     const needsOptions = mode !== 'spell' && new Set(pool.map(option => option.signature)).size < 4;
+    let references;
     if (missing.length || needsOptions) {
-      const references = await referenceWords();
+      references = await referenceWords();
       for (const [word] of missing) {
         const found = references.get(word[0].toLowerCase());
-        if (found) entries.set(word, [word[0], found[1], word[2] || found[2], word[3] || found[3], word[3] ? word[4] : found[4]]);
+        if (found) {
+          const entry = withAnswerDetails(word, found);
+          entry[1] = found[1];
+          entries.set(word, entry);
+        }
       }
       pool = practice.optionsPool([...entries.values()].filter(Boolean));
       if (needsOptions) pool.push(...practice.optionsPool([...references.values()]));
     }
-    return {entries, pool};
+    return {entries, pool, references};
   }
 
   function beginPractice({mode, id, title, pool}, queue) {
@@ -593,6 +616,15 @@
         alertUser('暂时无法加载中文选项，请稍后重试。');
         return;
       }
+      if (queue.some(({word}) => !phoneticFor(word) || !word[3]?.trim())) {
+        const references = material.references ?? await referenceWords();
+        if (view !== currentView || session !== previousSession) return;
+        queue = queue.map(card => {
+          const {word} = card;
+          const reference = references.get(word[0].toLowerCase());
+          return reference ? {...card, word:withAnswerDetails(word, reference)} : card;
+        });
+      }
       beginPractice({mode, id, title, pool:material.pool}, queue);
       if (missing) alertUser(`${missing} 个词条缺少中文释义，已跳过。`);
     } catch (error) { alertUser(error.message); }
@@ -607,7 +639,12 @@
   }
 
   function answerDetail(word) {
-    return `<div class="answer-detail" id="card-answer"><p>${safe(practice.definition(word))}</p>${word[3] ? `<p class="example"><span lang="en">${safe(word[3])}</span>${word[4] ? `<br>${safe(word[4])}` : ''}</p>` : ''}</div>`;
+    const phonetic = phoneticFor(word).replace(/'(?=\p{L})/gu, 'ˈ');
+    return `<div class="answer-detail" id="card-answer">
+      ${phonetic ? `<p class="answer-phonetic"><span class="answer-meta-label">音标</span><span lang="en-fonipa">/${safe(phonetic)}/</span></p>` : ''}
+      <p>${safe(practice.definition(word))}</p>
+      ${word[3]?.trim() ? `<div class="answer-example"><span class="answer-meta-label">例句</span><p lang="en">${safe(word[3])}</p>${word[4]?.trim() ? `<p class="example-translation">${safe(word[4])}</p>` : ''}</div>` : ''}
+    </div>`;
   }
 
   function studyFrame(card, label, body, footer, options = {}) {
@@ -655,7 +692,7 @@
     const answer = feedback
       ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '拼写正确' : '正确拼写'} · <span lang="en">${safe(word[0])}</span></p>`
       : '<form class="spell-form" id="spell-form"><input id="spell-input" aria-label="输入英文单词" placeholder="输入英文单词" autocapitalize="none" autocomplete="off" spellcheck="false" lang="en" required><button class="button primary" type="submit">检查拼写</button></form>';
-    const body = `<span class="card-kind">${practiceLabels.spell}</span><p class="study-prompt">${safe(practice.meaning(word))}</p>${answer}`;
+    const body = `<span class="card-kind">${practiceLabels.spell}</span><p class="study-prompt">${safe(practice.meaning(word))}</p>${answer}${feedback ? answerDetail(word) : ''}`;
     const footer = feedback ? '<button class="button primary reveal" data-action="advance">下一题</button>' : '<button class="text-button" data-action="spell-skip">想不起来，查看答案</button>';
     studyFrame(card, session.mode === 'review' ? reviewReasons[card.reason] : '拼写练习', body, footer, {hideSound:!feedback});
     main.querySelector(feedback ? '[data-action="advance"]' : '#spell-input')?.focus({preventScroll:true});
