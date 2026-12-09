@@ -104,7 +104,7 @@ h1{font-size:clamp(1.95rem,4vw,2.58rem);font-weight:800;letter-spacing:-.038em;l
 .account-email{overflow-wrap:anywhere;font-weight:750}
 .account-feedback{margin-top:13px;color:var(--muted);font-size:.89rem}
 .account-email-link{display:inline-block;margin-top:12px;font-size:.89rem}
-@media(max-width:780px){.topbar-inner:has(.top-actions button:not([hidden])+button){grid-template-columns:1fr auto;padding-block:9px 6px}.top-actions{grid-column:2;grid-row:1}.topbar-inner:has(.top-actions button:not([hidden])+button) .main-nav{grid-row:2;grid-column:1/-1;justify-content:center}}
+@media(max-width:860px){.topbar-inner{grid-template-columns:1fr auto;padding-block:9px 6px;column-gap:10px}.top-actions{grid-column:2;grid-row:1}.main-nav{grid-row:2;grid-column:1/-1;justify-content:center}}
 @media(max-width:570px){.top-actions .button{padding:7px 9px;min-height:39px}}
 .list-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .library-add{width:auto;min-width:min(320px,100%);padding-right:28px}

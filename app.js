@@ -26,7 +26,6 @@
   const toast = document.querySelector('#toast');
   const storageKey = 'ciyu-progress-v1';
   const backup = window.wordLabBackup;
-  const account = window.wordLabAccount;
   const accountButton = document.querySelector('#account-button');
   const toeflKeys = new Set(window.wordLabToeflKeys);
   const dailyReview = window.wordLabReview;
@@ -922,11 +921,24 @@
     finally { button.disabled = false; }
   }
 
+  async function loadAccountService() {
+    const configPath = 'firebase-config.js?v=6';
+    const accountPath = 'account.js?v=6';
+    await Promise.all([
+      window.wordLabFirebaseConfig || loadScript(configPath),
+      window.wordLabAccount || loadScript(accountPath)
+    ]);
+    if (!window.wordLabFirebaseConfig) scripts.delete(configPath);
+    if (!window.wordLabAccount) scripts.delete(accountPath);
+    if (!window.wordLabFirebaseConfig || !window.wordLabAccount) throw new Error('账号服务暂时无法连接。');
+    return window.wordLabAccount;
+  }
+
   async function openAccount(mode = 'login', notice = '', email = '') {
-    if (!window.wordLabFirebaseConfig) return;
     openDialog('邮箱账号', '<p class="dialog-copy" id="account-loading" role="status">正在连接账号服务…</p>');
     const loading = dialog.querySelector('#account-loading');
     try {
+      const account = await loadAccountService();
       const user = await account.user();
       if (!dialog.open || !loading.isConnected) return;
       accountButton.textContent = user ? '我的账号' : '邮箱登录';
@@ -946,11 +958,17 @@
         <button class="button outline" data-action="account-logout">退出登录</button></div><p id="account-feedback" class="account-feedback" role="status">${safe(notice)}</p>
         ${user.emailVerified ? '' : '<a class="account-email-link" href="email-action.html">邮件链接打不开？</a>'}`);
     } catch (error) {
-      if (dialog.open && loading.isConnected) loading.textContent = account.message(error);
+      if (!dialog.open || !loading.isConnected) return;
+      const message = window.wordLabAccount?.message(error) || '账号服务暂时无法连接。';
+      openDialog('邮箱账号', `<p class="dialog-copy" role="status">${safe(message)}</p><button class="button primary" id="account-retry">重试连接</button>`);
+      const retry = dialog.querySelector('#account-retry');
+      retry.addEventListener('click', () => openAccount(mode, notice, email), {once:true});
+      retry.focus();
     }
   }
 
   async function accountOperation(action, controls, email = '', password = '') {
+    const account = window.wordLabAccount;
     const feedback = dialog.querySelector('#account-feedback');
     if (!feedback || feedback.getAttribute('aria-busy') === 'true') return;
     for (const control of controls) control.disabled = true;
@@ -1237,7 +1255,6 @@
   }, 60000);
 
   document.querySelectorAll('[data-icon]').forEach(element => { element.innerHTML = icon(element.dataset.icon); });
-  accountButton.hidden = !window.wordLabFirebaseConfig;
   (async () => {
     try { customBooks = await bookStorage('getAll'); }
     catch { alertUser('暂时无法读取个人词书。'); }
