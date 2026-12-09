@@ -10,7 +10,7 @@
 
   function connect() {
     if (!connection) {
-      connection = Promise.all(['app','auth','firestore'].map(name => import(`${sdkUrl}firebase-${name}.js`)))
+      connection = Promise.all(['app','auth','firestore-lite'].map(name => import(`${sdkUrl}firebase-${name}.js`)))
         .then(async ([core, identity, firestore]) => {
           const {emulator, ...config} = window.wordLabFirebaseConfig;
           const app = core.initializeApp(config);
@@ -132,7 +132,10 @@
     });
   }
 
-  function message(error) {
+  function message(error, operation) {
+    if (operation === 'sync' && ['unavailable', 'deadline-exceeded', 'unknown'].includes(error?.code)) {
+      return '暂时连不上云端。本机的词书和进度仍可使用。你可以重试同步或下载本机备份。';
+    }
     const replies = {
       'auth/invalid-credential':'邮箱或密码有误。', 'auth/wrong-password':'邮箱或密码有误。',
       'auth/user-not-found':'邮箱或密码有误。', 'auth/email-already-in-use':'这个邮箱已注册，请登录或重置密码。',

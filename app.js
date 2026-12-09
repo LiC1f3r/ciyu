@@ -923,7 +923,7 @@
 
   async function loadAccountService() {
     const configPath = 'firebase-config.js?v=6';
-    const accountPath = 'account.js?v=6';
+    const accountPath = 'account.js?v=15';
     await Promise.all([
       window.wordLabFirebaseConfig || loadScript(configPath),
       window.wordLabAccount || loadScript(accountPath)
@@ -956,6 +956,7 @@
       openDialog('我的账号', `<p class="account-email">${safe(user.email)}</p><p class="dialog-copy">${user.emailVerified ? '已验证邮箱。点击同步，将本机词书和进度与你账号里的记录合并。' : '请先打开验证邮件。完成后回来查看验证状态。'}</p>
         <div class="account-actions">${user.emailVerified ? '<button class="button primary" data-action="account-sync">合并并同步</button>' : '<button class="button primary" data-action="account-refresh">查看验证状态</button><button class="text-button" data-action="account-resend">重发验证邮件</button>'}
         <button class="button outline" data-action="account-logout">退出登录</button></div><p id="account-feedback" class="account-feedback" role="status">${safe(notice)}</p>
+        ${user.emailVerified ? '<div class="backup-actions" id="account-backup" hidden><button class="button outline" type="button" data-action="backup-download">下载本机备份</button></div>' : ''}
         ${user.emailVerified ? '' : '<a class="account-email-link" href="email-action.html">邮件链接打不开？</a>'}`);
     } catch (error) {
       if (!dialog.open || !loading.isConnected) return;
@@ -971,6 +972,8 @@
     const account = window.wordLabAccount;
     const feedback = dialog.querySelector('#account-feedback');
     if (!feedback || feedback.getAttribute('aria-busy') === 'true') return;
+    const backupButton = dialog.querySelector('#account-backup');
+    if (backupButton) backupButton.hidden = action !== 'sync';
     for (const control of controls) control.disabled = true;
     feedback.setAttribute('aria-busy', 'true');
     feedback.textContent = action === 'sync' ? '正在合并并同步记录…' : '正在处理…';
@@ -996,7 +999,7 @@
       if (dialog.open && feedback.isConnected) await openAccount(action === 'reset' ? 'reset' : 'login', notice, email);
     } catch (error) {
       if (feedback.isConnected) {
-        const message = account.message(error);
+        const message = account.message(error, action);
         if (action === 'register' && (await account.user().catch(() => null))) await openAccount('login', message);
         else feedback.textContent = message;
       }
