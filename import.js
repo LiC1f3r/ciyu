@@ -8,12 +8,22 @@
     ['example', 'sentence', '例句', '英文例句'],
     ['exampletranslation', 'sentencetranslation', '例句翻译', '例句译文', '中文例句']
   ];
-  const partOfSpeech = '(?:adj|adv|prep|pron|conj|interj|det|num|aux|phr|vt|vi|v|n|a)\\.';
-  const startsWithPart = new RegExp(`^${partOfSpeech}(?=\\s|[\\p{Script=Han}（(\\[]|$)`, 'iu');
+  const partNames = 'adj|adv|prep|pron|conj|interj|det|num|aux|phr|art|v[.．]?[ti]|v|n|a|an|noun|verb|adjective|adverb|pronoun|preposition|conjunction|interjection|determiner|numeral';
+  const partOfSpeech = `(?:${partNames}|article)[.．]`;
+  const startsWithPart = new RegExp(`^(?:${partOfSpeech}(?=[\\s\\d\\p{Script=Han}：:，,、（(\\[]|$)|(?!(?:art|prep)\\b)(?:${partNames})\\s*(?=[\\p{Script=Han}：:]))`, 'iu');
+  const partLabel = `(?:${partNames})[.:]?(?:\\s*\\d+[.,、)]?)?`;
+  const grammarHead = new RegExp(`^${partLabel}(?:(?:\\s*[/&,;+·、|]\\s*|\\s+)${partLabel})*$`, 'iu');
   const headAndPart = new RegExp(`^(.+?)\\s+(${partOfSpeech}.*)$`, 'iu');
   const joinedParts = new RegExp(`([\\p{Script=Han}；，。？！）】])\\s*(${partOfSpeech})`, 'gu');
   const hasChinese = /\p{Script=Han}/u;
   const {splitPronunciation, splitPhoneticEntry} = window.wordLabPractice;
+
+  function isGrammarLabel(value, meaning = '') {
+    const label = String(value ?? '').normalize('NFKC').trim().replace(/^[([【]\s*|\s*[)\]】]$/gu, '');
+    // Both “art” and “prep” are also English words in their own right.
+    if (/^(?:art|prep)$/iu.test(label)) return /^(?:冠词|介词|article|preposition)[.。]?$/iu.test(meaning.trim());
+    return grammarHead.test(label);
+  }
 
   function textMeaning(value) {
     return value.trim().replace(joinedParts, '$1\n$2').replace(/^\.\s*/u, '');
@@ -98,10 +108,12 @@
         .replace(/^(?:[•●▪◦*]\s*|[-–]\s+|[（(]\s*\d+\s*[）)]\s*|\d+[.、)）．]\s*)/u, '')
         .replace(/^\*\*(.+?)\*\*/u, '$1').trim();
       if (!text) continue;
-      if (/^(?:单词(?:表|本)?|词[汇书](?:表)?|生词(?:本|表)?|(?:unit|lesson|chapter)\s+\d+(?:\s+.*)?)\s*[:：]?$/iu.test(text)) {
+      if (/^(?:单词(?:表|本)?|词[汇书](?:表)?|生词(?:本|表)?|(?:unit|lesson|chapter|task|list)\s+\d+(?:\s*[-–—]\s*\d+)?(?:\s+.*)?)\s*[:：]?$/iu.test(text)) {
         current = undefined;
         continue;
       }
+      if (/^\d+$/u.test(text)) { current = undefined; continue; }
+      if (isGrammarLabel(text)) continue;
       const example = text.match(/^(?:英文例句|例句|example)\s*[:：]\s*(.+)$/iu);
       if (current && example) {
         current[3] = [current[3], example[1]].filter(Boolean).join('\n');
@@ -120,18 +132,19 @@
           continue;
         }
       }
-      if (current && (startsWithPart.test(text) || /^[\p{Script=Han}（(【\[]/u.test(text))) {
-        current[1] = [current[1], textMeaning(text)].filter(Boolean).join('\n');
+      if (startsWithPart.test(text) || /^[\p{Script=Han}（(【\[]/u.test(text)) {
+        if (current) current[1] = [current[1], textMeaning(text)].filter(Boolean).join('\n');
         continue;
       }
       const bareWords = text.split(/\s*[,，、;；]\s*/u);
       if (bareWords.length > 1 && bareWords.every(word => /^[a-zà-ž][a-zà-ž'’\- ]*$/iu.test(word))) {
-        const listed = bareWords.map(word => [word]);
+        const listed = bareWords.filter(word => !isGrammarLabel(word)).map(word => [word]);
         entries.push(...listed);
-        current = listed.at(-1);
+        current = listed.at(-1) ?? current;
         continue;
       }
       const entry = lineEntry(text);
+      if (isGrammarLabel(entry[0], entry[1])) continue;
       if (entry.length === 1 && /[!?。！？]/u.test(text)) {
         entries.push(null);
         current = undefined;
@@ -194,15 +207,55 @@
       return fragments.join('');
     }
 
-    const lines = [];
-    for (const paragraph of body.getElementsByTagNameNS(namespace, 'p')) {
-      const properties = Array.from(paragraph.children).find(node => node.localName === 'pPr');
-      const style = properties?.getElementsByTagNameNS(namespace, 'pStyle')[0]?.getAttributeNS(namespace, 'val') ?? '';
-      const outline = properties?.getElementsByTagNameNS(namespace, 'outlineLvl')[0];
-      if (/^(?:heading\d*|title|subtitle)$/iu.test(style) || (outline && Number(outline.getAttributeNS(namespace, 'val')) < 9)) continue;
-      lines.push(...paragraphText(paragraph).split(/\r\n?|\n/u));
+    function children(parent, name) {
+      return Array.from(parent.children).filter(child => child.namespaceURI === namespace && (!name || child.localName === name));
     }
-    return looseEntries(lines);
+
+    function readTable(table) {
+      const rows = children(table, 'tr').map(row => children(row, 'tc').map(cell =>
+        children(cell, 'p').map(paragraphText).filter(text => text.trim()).join('\n')));
+      const first = rows.findIndex(row => row.some(value => value.trim()));
+      if (first < 0 || !headerColumns(rows[first])) return null;
+      const header = rows[first].map(headerKey);
+      const heads = header.flatMap((value, index) => aliases[0].includes(value) ? [index] : []);
+      if (heads.length === 1) return rowsToEntries(rows);
+      return rows.slice(first + 1).flatMap(row => heads.map((head, index) => {
+        const end = heads[index + 1] ?? header.length;
+        return [row[head], ...aliases.slice(1).map(names => row[header.findIndex((value, column) =>
+          column > head && column < end && names.includes(value))])];
+      }));
+    }
+
+    const entries = [], lines = [];
+    function flush() {
+      entries.push(...looseEntries(lines));
+      lines.length = 0;
+    }
+    function readBlocks(parent) {
+      for (const node of children(parent)) {
+        if (node.localName === 'p') {
+          const properties = children(node, 'pPr')[0];
+          const style = properties?.getElementsByTagNameNS(namespace, 'pStyle')[0]?.getAttributeNS(namespace, 'val') ?? '';
+          const outline = properties?.getElementsByTagNameNS(namespace, 'outlineLvl')[0];
+          if (/^(?:heading\d*|title|subtitle)$/iu.test(style) || (outline && Number(outline.getAttributeNS(namespace, 'val')) < 9)) {
+            flush();
+          } else {
+            lines.push(...paragraphText(node).split(/\r\n?|\n/u));
+          }
+        } else {
+          const tableEntries = node.localName === 'tbl' ? readTable(node) : null;
+          if (tableEntries) {
+            flush();
+            entries.push(...tableEntries);
+          } else {
+            readBlocks(node);
+          }
+        }
+      }
+    }
+    readBlocks(body);
+    flush();
+    return entries;
   }
 
   function unpackJson(data) {
@@ -240,9 +293,11 @@
     }
     if (!Array.isArray(columns)) return null;
     const word = flatten(columns[0]).replace(/\s+/gu, ' ');
-    if (word.length > 110 || !/^[a-zà-ž][a-zà-ž0-9\s'’.,/()&+\-–]+$|^[a-zà-ž]$/iu.test(word)) return null;
-    let phonetic = flatten(columns[2]).replace(/^[/\[]|[/\]]$/gu, '');
-    const definition = flatten(columns[1]).split('\n').map(line => {
+    const meaning = flatten(columns[1]);
+    if (isGrammarLabel(word, meaning) || word.length > 110 || !/^[a-zà-ž][a-zà-ž0-9\s'’.,/()&+\-–]+$|^[a-zà-ž]$/iu.test(word)) return null;
+    const sound = flatten(columns[2]);
+    let phonetic = splitPronunciation(sound).phonetic || sound.replace(/^[/\[]|[/\]]$/gu, '');
+    const definition = meaning.split('\n').map(line => {
       const info = splitPronunciation(line);
       phonetic ||= info.phonetic;
       return info.text;
@@ -312,5 +367,5 @@
     return prepareEntries(looseEntries(text.split(/\r\n?|\n/u)));
   }
 
-  window.wordLabImport = {read, readText};
+  window.wordLabImport = {read, readText, isGrammarLabel};
 })();

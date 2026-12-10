@@ -31,6 +31,7 @@
   const toeflKeys = new Set(window.wordLabToeflKeys);
   const referenceKeys = new Set([...toeflKeys, ...(window.wordLabExtraReferenceKeys ?? [])]);
   const practice = window.wordLabPractice;
+  const isGrammarLabel = window.wordLabImport.isGrammarLabel;
   const wordIndexes = new WeakMap();
   const dailyReview = window.wordLabReview;
   const reviewReasons = {yesterday:'昨日背诵', retry:'延续错词', missed:'漏做补复习'};
@@ -95,7 +96,7 @@
   function todayCards(flag = dailyReview.STUDY | dailyReview.REVIEW) {
     return Object.entries(state.daily[dateKey()] ?? {}).flatMap(([key, flags]) => {
       const card = state.records[key];
-      return (flags & flag) && card && getBook(card.deckId) ? [card] : [];
+      return (flags & flag) && card && isCurrentBookWord(card) ? [card] : [];
     });
   }
 
@@ -109,9 +110,21 @@
 
   function activeBook() { return getBook(state.active) ?? decks[0]; }
 
+  function visibleBook(book) {
+    const words = book.words.filter(word => !isGrammarLabel(word[0], word[1]));
+    const hiddenLabels = book.words.length - words.length;
+    return hiddenLabels ? {...book, words, count:words.length, hiddenLabels} : book;
+  }
+
   function wordIndex(book, words = book.words) {
     if (!wordIndexes.has(book)) wordIndexes.set(book, new Map(words.map(word => [word[0].toLowerCase(), word])));
     return wordIndexes.get(book);
+  }
+
+  function isCurrentBookWord(card, book = getBook(card.deckId)) {
+    if (!book) return false;
+    if (book.kind !== 'personal') return true;
+    return !isGrammarLabel(card.word[0], card.word[1]) && (!book.repairedAt || wordIndex(book).has(card.word[0].toLowerCase()));
   }
 
   function canShowQuestion(word) {
@@ -119,11 +132,12 @@
   }
 
   function canReview(card, book) {
-    return canShowQuestion(card.word) || Boolean(book.words && canShowQuestion(wordIndex(book).get(card.word[0].toLowerCase())));
+    const current = book.words && wordIndex(book).get(card.word[0].toLowerCase());
+    return canShowQuestion(current) || (!book.repairedAt && canShowQuestion(card.word));
   }
 
   function spacedReviewItems() {
-    return Object.values(state.records).filter(item => item.due <= Date.now() && getBook(item.deckId)).sort((a, b) => a.due - b.due);
+    return Object.values(state.records).filter(item => item.due <= Date.now() && isCurrentBookWord(item)).sort((a, b) => a.due - b.due);
   }
 
   function todayReviews() {
@@ -132,9 +146,9 @@
     const pending = [], missing = [];
     for (const card of agenda.pending) {
       const book = books.get(card.deckId);
-      if (book) (canReview(card, book) ? pending : missing).push(card);
+      if (isCurrentBookWord(card, book)) (canReview(card, book) ? pending : missing).push(card);
     }
-    return {pending, missing, done:agenda.done.filter(item => books.has(item.deckId))};
+    return {pending, missing, done:agenda.done.filter(item => isCurrentBookWord(item, books.get(item.deckId)))};
   }
 
   function dailyLearningDone(book) {
@@ -156,11 +170,15 @@
   }
 
   function savedItems() {
-    return Object.values(state.bookmarks).filter(item => getBook(item.deckId)).sort((a, b) => b.added - a.added);
+    return Object.values(state.bookmarks).flatMap(item => {
+      const book = getBook(item.deckId);
+      if (!isCurrentBookWord(item, book)) return [];
+      return [book.repairedAt ? {...item, word:wordIndex(book).get(item.word[0].toLowerCase())} : item];
+    }).sort((a, b) => b.added - a.added);
   }
 
   function belongsToBook(item, id) {
-    return item.deckId === id && (id !== 'toefl' || toeflKeys.has(item.word[0].toLowerCase()));
+    return item.deckId === id && isCurrentBookWord(item) && (id !== 'toefl' || toeflKeys.has(item.word[0].toLowerCase()));
   }
 
   function bookStats(id) {
@@ -204,9 +222,9 @@
   async function resolveReviewWords(items) {
     const byBook = new Map();
     return Promise.all(items.map(async item => {
-      if (practice.definition(item.word)) return item;
+      const book = getBook(item.deckId);
+      if (!book || (!book.repairedAt && practice.definition(item.word))) return item;
       if (!byBook.has(item.deckId)) {
-        const book = getBook(item.deckId);
         const lookup = bookWords(book).then(words => wordIndex(book, words));
         byBook.set(item.deckId, lookup);
       }
@@ -484,7 +502,7 @@
     main.innerHTML = `<div class="subpage"><a class="text-button back-link" href="#library">${richLabel('books', '返回词书')}</a>
       <div class="panel detail-head"><div class="deck-head"><span class="deck-badge ${book.kind}">${icon(book.icon)}</span><div><h1>${safe(book.name)}</h1><p>${number.format(book.count)} 词 · 已学 ${number.format(stats.seen)} 词 · 今日待复习 ${number.format(due)} 词</p></div></div>
       <div class="detail-actions"><button class="button primary" data-action="start" data-id="${book.id}">${richLabel('layers', '开始背词')}</button><a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '学习计划')}</a></div>
-      ${personal ? `<div class="practice-links"><button class="text-button" data-action="remove-book" data-id="${book.id}">删除词书</button></div>` : ''}</div>
+      ${personal ? `<div class="practice-links"><button class="text-button" data-action="repair-book" data-id="${book.id}">用原文件修复</button> <button class="text-button" data-action="remove-book" data-id="${book.id}">删除词书</button>${book.hiddenLabels ? `<p class="account-feedback">已跳过 ${number.format(book.hiddenLabels)} 个误导入的词性标签。可以用原文件重新配对释义。</p>` : ''}</div>` : ''}</div>
       <section class="panel word-list ${personal ? 'note-list' : ''}"><div class="section-heading"><h2>${personal ? '词书笔记' : '词表'}</h2>${searchMarkup()}</div><div id="word-results"><p class="loading" role="status">正在打开词书…</p></div></section></div>`;
     try {
       const words = await bookWords(book);
@@ -553,7 +571,7 @@
   }
 
   function toggleBookmark(item, button) {
-    if (!item || !getBook(item.deckId)) return;
+    if (!item || !isCurrentBookWord(item)) return;
     const key = itemKey(item.deckId, item.word);
     const marked = button.getAttribute('aria-pressed') !== 'true';
     const saved = changeState(next => {
@@ -829,7 +847,7 @@
   function recordGrade(grade) {
     const card = currentCard();
     if (!card) return false;
-    if (!getBook(card.deckId)) {
+    if (!isCurrentBookWord(card)) {
       go('library');
       alertUser('当前练习的词书已删除。');
       return false;
@@ -949,7 +967,7 @@
     const oldBooks = new Map(local.books.map(book => [book.id, JSON.stringify(book)]));
     const changedBooks = result.books.filter(book => oldBooks.get(book.id) !== JSON.stringify(book));
     await bookStorage('putMany', changedBooks);
-    customBooks = await bookStorage('getAll');
+    customBooks = (await bookStorage('getAll')).map(visibleBook);
     const saved = changeState(next => Object.assign(next, backup.merge({state:next, books:local.books}, incoming).state));
     if (changedBooks.length) announceBookChange();
     if (!saved) throw new Error('词书已保存，但浏览器空间不足，部分进度待恢复。请保留备份文件。');
@@ -1101,16 +1119,20 @@
     }
   }
 
-  function openImport() {
+  function openImport(repairId) {
+    const repairing = getBook(repairId);
+    if (repairId && repairing?.kind !== 'personal') return;
     imported = null;
     importRequest++;
-    openDialog('导入自己的词书', `<form id="import-form"><p class="dialog-copy">像在 Word 里记笔记一样写。单词、词性和释义可以写在同一行，也可以分开写。只写英文也行。</p>
+    const instructions = repairing ? `重新选择「${safe(repairing.name)}」的原文件。预览后可更新这本词书，保留相同单词的学习记录、收藏和计划。`
+      : '像在 Word 里记笔记一样写。单词、词性和释义可以写在同一行，也可以分开写。只写英文也行。';
+    openDialog(repairing ? '用原文件修复词书' : '导入自己的词书', `<form id="import-form" data-repair-id="${safe(repairId ?? '')}"><p class="dialog-copy">${instructions}</p>
       <input id="book-file" type="file" accept=".docx,.doc,.txt,.xlsx,.csv,.tsv,.json,.jsonl" hidden>
       <button type="button" class="dropzone" id="dropzone" data-action="choose-file">${icon('upload')}<strong id="file-label">上传 Word 或 TXT</strong><small>选择文件，或直接拖进来</small></button>
       <label class="field">或直接粘贴笔记<textarea id="book-paste" rows="4" maxlength="200000" spellcheck="false" placeholder="agenda n. 议程；日程表&#10;seek to&#10;追求；试图&#10;thoughtful"></textarea></label>
-      <label class="field">词书名称（选填）<input id="book-name" maxlength="60" placeholder="我的词书"></label>
+      ${repairing ? '' : '<label class="field">词书名称（选填）<input id="book-name" maxlength="60" placeholder="我的词书"></label>'}
       <div class="error" id="import-error" role="status" hidden></div><div class="import-preview" id="import-preview" aria-live="polite" hidden></div>
-      <div class="dialog-actions"><button type="button" class="button outline" data-action="close">取消</button><button id="save-book" type="submit" class="button primary" disabled>导入词书</button></div></form>`);
+      <div class="dialog-actions"><button type="button" class="button outline" data-action="close">取消</button><button id="save-book" type="submit" class="button primary" disabled>${repairing ? '修复这本词书' : '导入词书'}</button></div></form>`);
     const dropzone = document.querySelector('#dropzone');
     dropzone.addEventListener('dragover', event => { event.preventDefault(); dropzone.classList.add('dragging'); });
     dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragging'));
@@ -1156,7 +1178,8 @@
   function previewImport(file) {
     clearTimeout(pasteTimeout);
     document.querySelector('#book-paste').value = '';
-    document.querySelector('#book-name').value = file.name.replace(/\.[^.]+$/u, '').slice(0, 60);
+    const name = document.querySelector('#book-name');
+    if (name) name.value = file.name.replace(/\.[^.]+$/u, '').slice(0, 60);
     document.querySelector('#file-label').textContent = file.name;
     return showImport(() => window.wordLabImport.read(file, loadScript));
   }
@@ -1190,21 +1213,30 @@
 
   async function saveImportedBook() {
     if (!imported) return;
-    const name = document.querySelector('#book-name').value.trim() || '我的词书';
+    const repairId = document.querySelector('#import-form').dataset.repairId;
+    const repairing = getBook(repairId);
+    const name = repairing?.name ?? (document.querySelector('#book-name')?.value.trim() || '我的词书');
     const errorBox = document.querySelector('#import-error');
     const button = document.querySelector('#save-book');
     if (button.disabled) return;
-    const id = `custom-${crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2)}`;
+    if (repairId && !repairing) {
+      errorBox.textContent = '这本词书已删除，请返回词书列表。';
+      errorBox.hidden = false;
+      return;
+    }
+    const id = repairing?.id ?? `custom-${crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2)}`;
     const book = {id, name, icon:'book', category:'自定义词书', kind:'personal', count:imported.length, words:imported};
+    if (repairing) book.repairedAt = Math.max(Date.now(), (repairing.repairedAt ?? 0) + 1);
     button.disabled = true;
     try {
       await bookStorage('put', book);
-      customBooks.push(book);
+      if (repairing) customBooks = customBooks.map(item => item.id === id ? book : item);
+      else customBooks.push(book);
       changeState(next => { next.active = id; });
       announceBookChange();
       if (button.isConnected && dialog.open) dialog.close();
       go(`book/${id}`);
-      alertUser(`已导入 ${number.format(book.count)} 个单词`);
+      alertUser(repairing ? `已修复原词书，共 ${number.format(book.count)} 词` : `已导入 ${number.format(book.count)} 个单词`);
     } catch {
       errorBox.textContent = '保存失败。请检查浏览器存储空间或退出隐私浏览。';
       errorBox.hidden = false;
@@ -1263,6 +1295,7 @@
     const {action, id, index} = button.dataset;
     switch (action) {
       case 'import': openImport(); break;
+      case 'repair-book': openImport(id); break;
       case 'about': openHelp(); break;
       case 'backup': openBackup(); break;
       case 'backup-download': downloadBackup(button); break;
@@ -1380,11 +1413,15 @@
     try {
       const books = await bookStorage('getAll');
       if (request !== booksRefresh) return;
-      customBooks = books;
+      const previousBooks = new Map(customBooks.map(book => [book.id, book]));
+      customBooks = books.map(visibleBook);
       state = readState();
-      if (session?.tasks.slice(session.index).some(task => !getBook(task.card.deckId))) {
+      if (session?.tasks.slice(session.index).some(({card}) => {
+        const book = getBook(card.deckId);
+        return !isCurrentBookWord(card, book) || book.repairedAt !== previousBooks.get(card.deckId)?.repairedAt;
+      })) {
         go('library');
-        alertUser('当前练习里有词书已在其他标签页删除。');
+        alertUser('当前练习的词书已在其他标签页更改，请重新开始。');
       } else {
         refreshStoredView();
       }
@@ -1418,7 +1455,7 @@
 
   document.querySelectorAll('[data-icon]').forEach(element => { element.innerHTML = icon(element.dataset.icon); });
   (async () => {
-    try { customBooks = await bookStorage('getAll'); }
+    try { customBooks = (await bookStorage('getAll')).map(visibleBook); }
     catch { alertUser('暂时无法读取个人词书。'); }
     if (!state.reviewStarted) changeState(next => { next.reviewStarted ??= dateKey(); });
     renderRoute();

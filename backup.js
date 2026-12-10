@@ -31,8 +31,10 @@
     for (const item of value.books) {
       check(map(item) && typeof item.id === 'string' && item.id.startsWith('custom-') && bookId.test(item.id));
       check(typeof item.name === 'string' && item.name.trim() && item.name.length <= 120 && Array.isArray(item.words) && item.words.length && item.words.length <= 20000 && item.words.every(word));
+      check(item.repairedAt === undefined || time(item.repairedAt));
       check(!books.has(item.id));
-      books.set(item.id, {id:item.id, name:item.name, kind:'personal', category:'自定义词书', icon:'book', count:item.words.length, words:item.words});
+      books.set(item.id, {id:item.id, name:item.name, kind:'personal', category:'自定义词书', icon:'book', count:item.words.length, words:item.words,
+        ...(item.repairedAt === undefined ? {} : {repairedAt:item.repairedAt})});
     }
     const source = value.state;
     const entry = (key, item) => map(item) && typeof item.deckId === 'string' && bookId.test(item.deckId) && word(item.word) && key === keyFor(item.deckId, item.word);
@@ -95,6 +97,10 @@
     for (const book of incoming.books) {
       if (!books.has(book.id)) { books.set(book.id, book); continue; }
       const existing = books.get(book.id);
+      if ((book.repairedAt ?? 0) !== (existing.repairedAt ?? 0)) {
+        if ((book.repairedAt ?? 0) > (existing.repairedAt ?? 0)) books.set(book.id, book);
+        continue;
+      }
       const words = new Map(existing.words.map(entry => [entry[0].toLowerCase(), entry]));
       for (const item of book.words) {
         const key = item[0].toLowerCase();
