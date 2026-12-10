@@ -226,7 +226,7 @@
     const byBook = new Map();
     return Promise.all(items.map(async item => {
       const book = getBook(item.deckId);
-      if (!book || (!book.repairedAt && practice.definition(item.word))) return item;
+      if (!book || (!book.repairedAt && item.word[1] && practice.definition(item.word))) return item;
       if (!byBook.has(item.deckId)) {
         const lookup = bookWords(book).then(words => wordIndex(book, words));
         byBook.set(item.deckId, lookup);
@@ -632,6 +632,7 @@
         if (!practice.definition(word)) continue;
         const existing = references.get(key);
         if (!existing) references.set(key, word);
+        else if (!practice.hasCommonMeaning(existing) && practice.hasCommonMeaning(word)) references.set(key, withAnswerDetails(word, existing));
         else if (!existing[2] || !existing[3]) references.set(key, withAnswerDetails(existing, word));
       }
     }
@@ -640,15 +641,17 @@
 
   async function studyMaterial(words, spelling) {
     const entries = new Map([...new Set(words)].map(word => [word, practice.definition(word) ? word : null]));
-    const missing = [...entries].filter(([, word]) => !word);
+    const incomplete = [...entries].filter(([word, entry]) => !entry ||
+      (referenceKeys.has(word[0].toLowerCase()) && !practice.hasCommonMeaning(word, 2)));
     let references;
-    if (missing.length) {
+    if (incomplete.length) {
       references = await referenceWords();
-      for (const [word] of missing) {
+      for (const [word, existing] of incomplete) {
         const found = references.get(word[0].toLowerCase());
-        if (found) {
+        if (found && (!existing || practice.hasCommonMeaning(found))) {
           const entry = withAnswerDetails(word, found);
-          entry[1] = found[1];
+          const definitions = practice.hasCommonMeaning(word) ? [word[1], found[1]] : [found[1], word[1]];
+          entry[1] = [...new Set(definitions.filter(Boolean))].join('\n');
           entries.set(word, entry);
         }
       }

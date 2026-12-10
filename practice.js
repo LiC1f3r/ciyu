@@ -10,6 +10,13 @@
   const partNames = 'aadj|adj|adv|ad|prep|pron|conj|interj|int|det|num|aux|phr|art|abbr|v[.．]?[ti]|v|n|a|an|noun|verb|adjective|adverb|pronoun|preposition|conjunction|interjection|determiner|numeral';
   const writtenPart = `(?:${partNames}|article)[.．,，:：]`;
   const part = new RegExp(`^(?:${writtenPart}\\s*[/&]\\s*)*${writtenPart}\\s*(?:\\d+(?:[.．、，,:：)）]|\\s)\\s*)?`, 'iu');
+  const inlinePart = new RegExp(`(?<=[\\p{Script=Han}）)】；;])\\s*(?=${writtenPart}[\\s\\d\\p{Script=Han}【（(\\[])`, 'giu');
+  const usageLabel = /^[（(【\[〈<〔]\s*(?:非正式|口(?:语)?|俚(?:语)?|俗语?|方言?|古(?:语|旧)?|旧(?:用法)?|罕见?|书面语?|诗|计(?:算机)?|数(?:学)?|法(?:律)?|医(?:学)?|生(?:物)?|化(?:学)?|物(?:理)?|经(?:济)?|音(?:乐)?|体(?:育)?|军(?:事)?|商(?:业)?|专(?:业)?)[）)】\]〉>〕]/u;
+  const alternateUsage = /^用法[：:]|^搭配[：:]/u;
+  const numberedSense = /(?:^|(?<=[\s\p{Script=Han})）]))\d{1,2}[.．、，)]\s*(?!\d)/gu;
+  const senseToken = /(?:[（(][^（）()\n]*[）)]|\[[^\]\n]*\]|【[^】\n]*】|[^,;；\n])+/gu;
+  const commonMeanings = window.wordLabCommonMeanings ?? new Map();
+  const usageNotes = window.wordLabUsageNotes ?? new Map();
   const choiceTypes = ['meaning', 'word', 'audio'];
   const groupSize = 5;
 
@@ -34,33 +41,76 @@
     return phonetic ? {word, text, phonetic} : null;
   }
 
-  function definition(word) {
+  function definitionLines(word) {
     return (word[1] || '').split('\n')
       .map(line => splitPronunciation(line).text)
-      .filter(line => hasChinese.test(line))
-      .join('\n');
+      .flatMap(line => line.split(inlinePart))
+      .filter(line => hasChinese.test(line) && !/^序号$/u.test(line));
   }
 
-  function meaning(word) {
-    const line = definition(word).split('\n')[0].replace(part, '');
-    return line.length > 126 ? `${line.slice(0, 125)}…` : line;
+  function glosses(line) {
+    return (line.replace(part, '').replace(numberedSense, '；').match(senseToken) ?? [])
+      .map(text => text.replace(/^[：:，、。\s]+|[。\s]+$/gu, '')
+        .replace(/[（(][^）)]*[）)]/gu, note => hasChinese.test(note) ? note : '').trim())
+      .filter(text => hasChinese.test(text));
   }
 
   function key(text) {
-    return text.toLowerCase().replace(/[\p{P}\s]/gu, '');
+    return text.normalize('NFKC').toLowerCase().replace(/[\p{P}\s]/gu, '');
   }
 
-  function senses(text) {
-    return text.replace(/[（(][^）)]*[）)]|\[[^\]]*\]/gu, '')
-      .split(/[、，,；;。\n]|\d+[.．、]/u)
-      .map(fragment => key(fragment.replace(part, '')))
-      .filter(fragment => hasChinese.test(fragment));
+  function isUsageNote(text) { return usageLabel.test(text) || alternateUsage.test(text); }
+
+  function definition(word) {
+    const head = word[0].toLowerCase();
+    const standard = commonMeanings.get(head);
+    const notes = usageNotes.get(head) ?? '';
+    const lines = definitionLines(word);
+    const earlier = key([standard, notes].filter(Boolean).join(''));
+    const basic = [], specialized = [];
+    for (const line of lines) {
+      const options = glosses(line);
+      if (!options.length || options.every(option => earlier.includes(key(option.replace(usageLabel, ''))))) continue;
+      (options.some(option => !isUsageNote(option)) ? basic : specialized).push(line);
+    }
+    return [...new Set([standard, ...basic, notes, ...specialized].filter(Boolean))].join('\n');
+  }
+
+  function hasCommonMeaning(word, minimum = 1) {
+    if (commonMeanings.has(word[0].toLowerCase())) return true;
+    const options = definitionLines(word).flatMap(glosses).filter(text => !isUsageNote(text));
+    return new Set(options.map(key)).size >= minimum;
+  }
+
+  function meaning(word) {
+    const preferred = commonMeanings.get(word[0].toLowerCase()) ?? '';
+    const groups = definitionLines(word).map(glosses);
+    const rows = groups.map(group => group.filter(text => !isUsageNote(text))).filter(group => group.length);
+    // Include the first meaning from each part of speech before adding more from the same line.
+    const candidates = [...glosses(preferred), ...rows.map(row => row[0]), ...rows.flatMap(row => row.slice(1))];
+    const options = candidates.length ? candidates : groups.flat();
+    const chosen = new Map();
+    let length = 0;
+    for (const option of options) {
+      const signature = key(option);
+      if (!signature || chosen.has(signature) || (chosen.size && length + option.length > 114)) continue;
+      chosen.set(signature, option);
+      length += option.length + 1;
+      if (chosen.size === 6) break;
+    }
+    return [...chosen.values()].join('；');
+  }
+
+  function senses(word) {
+    return definition(word).split('\n').flatMap(glosses)
+      .flatMap(text => text.replace(/[（(][^）)]*[）)]|\[[^\]]*\]|【[^】]*】/gu, '').split(/[、，。]/u))
+      .map(key).filter(fragment => hasChinese.test(fragment));
   }
 
   function optionsPool(words) {
     return words.flatMap(word => {
       const clue = meaning(word);
-      return clue ? [{word:word[0], clue, signature:key(clue), senses:senses(definition(word))}] : [];
+      return clue ? [{word:word[0], clue, signature:key(clue), senses:senses(word)}] : [];
     });
   }
 
@@ -79,7 +129,7 @@
     const choices = [{label:target, correct:true}];
     const labels = new Set([key(target)]);
     const meanings = new Set([key(clue)]);
-    const correctSenses = new Set(senses(definition(word)));
+    const correctSenses = new Set(senses(word));
     const start = Math.floor(Math.random() * pool.length);
     for (let offset = 0; offset < pool.length && choices.length < 4; offset++) {
       const item = pool[(start + offset) % pool.length];
@@ -113,5 +163,5 @@
     return result;
   }
 
-  window.wordLabPractice = {splitPronunciation, splitPhoneticEntry, definition, meaning, optionsPool, question, tasks, partNames, writtenPart};
+  window.wordLabPractice = {splitPronunciation, splitPhoneticEntry, definition, hasCommonMeaning, meaning, optionsPool, question, tasks, partNames, writtenPart};
 })();
