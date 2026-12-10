@@ -4,10 +4,11 @@
   const format = 'ciyu-study-backup';
   const bookId = /^(?:toefl|sat|custom-[a-z0-9-]{1,80})$/u;
   const day = /^\d{4}-\d{2}-\d{2}$/u;
+  const maxWordFieldLength = 12000;
   const map = value => value && typeof value === 'object' && !Array.isArray(value);
   const date = value => typeof value === 'string' && day.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`));
   const time = value => Number.isFinite(value) && value >= 0 && value <= 8640000000000000;
-  const word = value => Array.isArray(value) && value.length >= 1 && value.length <= 5 && typeof value[0] === 'string' && value[0].trim() && value[0].length <= 500 && value.every(field => typeof field === 'string' && field.length <= 12000);
+  const word = value => Array.isArray(value) && value.length >= 1 && value.length <= 5 && typeof value[0] === 'string' && value[0].trim() && value[0].length <= 500 && value.every(field => typeof field === 'string' && field.length <= maxWordFieldLength);
   const keyFor = (id, entry) => `${id}:${entry[0].toLowerCase()}`;
   const keyOK = key => bookId.test(key.split(':',1)[0]) && key.includes(':') && key.length <= 600;
 
@@ -57,6 +58,7 @@
   }
 
   function merge(local, incoming) {
+    const {definition} = window.wordLabPractice;
     const books = new Map(local.books.map(book => [book.id, book]));
     for (const book of incoming.books) {
       if (!books.has(book.id)) { books.set(book.id, book); continue; }
@@ -67,6 +69,9 @@
         const previous = words.get(key);
         if (!previous) { words.set(key, item); continue; }
         const merged = Array.from({length:Math.max(previous.length,item.length)}, (_, index) => previous[index] || item[index] || '');
+        if (previous[1] && !definition(previous) && definition(item)) {
+          merged[1] = `${item[1]}\n${previous[1]}`.slice(0, maxWordFieldLength);
+        }
         if (previous[3] && previous[3] !== item[3]) merged[4] = previous[4] || '';
         if (!previous[3] && item[3]) merged[4] = item[4] || '';
         words.set(key, merged);
