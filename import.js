@@ -23,12 +23,20 @@
     return String(value ?? '').trim().toLowerCase().replace(/[\s_\-()（）]/g, '');
   }
 
+  function headerColumns(row) {
+    const header = row.map(headerKey);
+    const columns = aliases.map(names => header.findIndex(value => names.includes(value)));
+    const headword = columns[0];
+    if (headword < 0) return null;
+    // A lone English label such as “word” can also be the first vocabulary entry.
+    return hasChinese.test(header[headword]) || columns.slice(1).some(index => index >= 0) ? columns : null;
+  }
+
   function rowsToEntries(rows) {
     const first = rows.findIndex(row => row.some(value => String(value ?? '').trim()));
     if (first < 0) return [];
-    const header = rows[first].map(headerKey);
-    const columns = aliases.map(names => header.findIndex(value => names.includes(value)));
-    if (columns[0] === -1) return rows.slice(first);
+    const columns = headerColumns(rows[first]);
+    if (!columns) return rows.slice(first);
     return rows.slice(first + 1).map(row => columns.map(index => row[index]));
   }
 
@@ -97,9 +105,14 @@
         current = undefined;
         continue;
       }
-      const example = text.match(/^(?:例句|example)\s*[:：]\s*(.+)$/iu);
+      const example = text.match(/^(?:英文例句|例句|example)\s*[:：]\s*(.+)$/iu);
       if (current && example) {
         current[3] = [current[3], example[1]].filter(Boolean).join('\n');
+        continue;
+      }
+      const translation = text.match(/^(例句翻译|例句译文|中文例句|(?:example|sentence)\s*translation|译文)\s*[:：]\s*(.+)$/iu);
+      if (current && translation && (translation[1] !== '译文' || current[3])) {
+        current[4] = [current[4], translation[2]].filter(Boolean).join('\n');
         continue;
       }
       if (current) {
@@ -139,7 +152,9 @@
     const lines = text.split(/\r\n?|\n/u);
     const first = lines.find(value => value.trim()) ?? '';
     const separator = first.includes('\t') ? '\t' : ',';
-    if (aliases[0].includes(headerKey(first.split(separator)[0])) && first.includes(separator)) {
+    const firstField = first.split(separator)[0].replace(/^"|"$/gu, '');
+    if (first.includes(separator) && aliases[0].includes(headerKey(firstField)) &&
+        headerColumns(parseDelimited(first, separator)[0] ?? [])) {
       return rowsToEntries(parseDelimited(text, separator));
     }
     return looseEntries(lines);
@@ -264,7 +279,7 @@
     return parseText(text, extension);
   }
 
-  function prepareEntries(rows, loose) {
+  function prepareEntries(rows) {
     const unique = new Map();
     let rejected = 0, duplicates = 0;
     for (const entry of rows) {
@@ -276,7 +291,10 @@
         duplicates++;
         const previous = unique.get(key);
         const merged = previous.map((value, index) => value || word[index]);
-        if (loose && previous[1] && word[1]) merged[1] = [...new Set(`${previous[1]}\n${word[1]}`.split('\n'))].join('\n').slice(0, 2600);
+        if (previous[1] && word[1]) {
+          merged[1] = [...new Set(`${previous[1]}\n${word[1]}`.split('\n'))].join('\n').slice(0, 2600);
+        }
+        if (previous[3] !== word[3]) merged[4] = (previous[3] ? previous : word)[4];
         unique.set(key, merged);
       } else {
         unique.set(key, word);
@@ -289,11 +307,11 @@
 
   async function read(file, loadScript) {
     const extension = file.name.split('.').pop().toLowerCase();
-    return prepareEntries(await fileEntries(file, extension, loadScript), extension === 'docx' || extension === 'txt');
+    return prepareEntries(await fileEntries(file, extension, loadScript));
   }
 
   function readText(text) {
-    return prepareEntries(looseEntries(text.split(/\r\n?|\n/u)), true);
+    return prepareEntries(looseEntries(text.split(/\r\n?|\n/u)));
   }
 
   window.wordLabImport = {read, readText};

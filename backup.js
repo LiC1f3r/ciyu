@@ -65,7 +65,11 @@
       for (const item of book.words) {
         const key = item[0].toLowerCase();
         const previous = words.get(key);
-        words.set(key, previous ? Array.from({length:Math.max(previous.length,item.length)}, (_, index) => previous[index] || item[index] || '') : item);
+        if (!previous) { words.set(key, item); continue; }
+        const merged = Array.from({length:Math.max(previous.length,item.length)}, (_, index) => previous[index] || item[index] || '');
+        if (previous[3] && previous[3] !== item[3]) merged[4] = previous[4] || '';
+        if (!previous[3] && item[3]) merged[4] = item[4] || '';
+        words.set(key, merged);
       }
       books.set(book.id, {...existing, count:words.size, words:[...words.values()]});
     }
