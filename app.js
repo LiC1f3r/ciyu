@@ -113,7 +113,9 @@
   function visibleBook(book) {
     const words = book.words.filter(word => !isGrammarLabel(word[0], word[1]));
     const hiddenLabels = book.words.length - words.length;
-    return hiddenLabels ? {...book, words, count:words.length, hiddenLabels} : book;
+    // A column header inside a definition is a fingerprint of the old flattened Word import.
+    const needsRepair = !book.repairedAt && book.words.some(([, meaning]) => /\n序号(?:\n|$)/u.test(meaning));
+    return hiddenLabels || needsRepair ? {...book, words, count:words.length, hiddenLabels, needsRepair} : book;
   }
 
   function wordIndex(book, words = book.words) {
@@ -132,6 +134,7 @@
   }
 
   function canReview(card, book) {
+    if (book.needsRepair) return false;
     const current = book.words && wordIndex(book).get(card.word[0].toLowerCase());
     return canShowQuestion(current) || (!book.repairedAt && canShowQuestion(card.word));
   }
@@ -342,7 +345,7 @@
       <ul class="review-breakdown" aria-label="今日待复习词条">${Object.entries(buckets).map(([reason, count]) => `<li><strong data-reason="${reason}">${number.format(count)}</strong><span>${reviewReasons[reason]}</span></li>`).join('')}</ul></div>
       <section class="panel review-list"><div class="section-heading"><h2>待复习单词</h2><span id="review-pending">${number.format(pending.length)} 词</span></div>
       ${rows.length ? `<ul class="review-words">${rows.join('')}</ul>${pagination}` : `<div class="empty review-empty"><span class="deck-badge">${icon(done.length ? 'check' : 'clock')}</span><h3>${done.length ? '今天的可练复习已完成' : '今天暂时没有可练的复习词'}</h3><p>${failed ? '今天答错的词会出现在明天的复习里。' : '今天背过的词会在第二天出现在这里。'}</p></div>`}</section>
-      ${missing.length ? `<section class="panel review-list"><div class="section-heading"><h2>待补中文释义</h2><span>${number.format(missing.length)} 词</span></div><p class="dialog-copy">这些词保留在记录中。有中文释义后即可继续复习。</p><ul class="review-words">${missing.slice(0, limit).map(card => `<li><span lang="en">${safe(card.word[0])}</span><a href="#book/${safe(card.deckId)}">${safe(getBook(card.deckId).name)}</a></li>`).join('')}</ul></section>` : ''}</div>`;
+      ${missing.length ? `<section class="panel review-list"><div class="section-heading"><h2>待检查中文释义</h2><span>${number.format(missing.length)} 词</span></div><p class="dialog-copy">这些词保留在记录中，补全或修复释义后即可继续复习。</p><ul class="review-words">${missing.slice(0, limit).map(card => `<li><span lang="en">${safe(card.word[0])}</span><a href="#book/${safe(card.deckId)}">${safe(getBook(card.deckId).name)}</a></li>`).join('')}</ul></section>` : ''}</div>`;
   }
 
   const planner = window.wordLabPlan;
@@ -502,7 +505,7 @@
     main.innerHTML = `<div class="subpage"><a class="text-button back-link" href="#library">${richLabel('books', '返回词书')}</a>
       <div class="panel detail-head"><div class="deck-head"><span class="deck-badge ${book.kind}">${icon(book.icon)}</span><div><h1>${safe(book.name)}</h1><p>${number.format(book.count)} 词 · 已学 ${number.format(stats.seen)} 词 · 今日待复习 ${number.format(due)} 词</p></div></div>
       <div class="detail-actions"><button class="button primary" data-action="start" data-id="${book.id}">${richLabel('layers', '开始背词')}</button><a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '学习计划')}</a></div>
-      ${personal ? `<div class="practice-links"><button class="text-button" data-action="repair-book" data-id="${book.id}">用原文件修复</button> <button class="text-button" data-action="remove-book" data-id="${book.id}">删除词书</button>${book.hiddenLabels ? `<p class="account-feedback">已跳过 ${number.format(book.hiddenLabels)} 个误导入的词性标签。可以用原文件重新配对释义。</p>` : ''}</div>` : ''}</div>
+      ${personal ? `<div class="practice-links"><button class="text-button" data-action="repair-book" data-id="${book.id}">用文件修复词书</button> <button class="text-button" data-action="remove-book" data-id="${book.id}">删除词书</button>${book.needsRepair ? '<p class="account-feedback" role="status">检测到旧版 Word 导入造成释义错位。请用修正版词书或原 Word 文件修复后再练习。</p>' : book.hiddenLabels ? `<p class="account-feedback">已跳过 ${number.format(book.hiddenLabels)} 个误导入的词性标签。可以用文件重新配对释义。</p>` : ''}</div>` : ''}</div>
       <section class="panel word-list ${personal ? 'note-list' : ''}"><div class="section-heading"><h2>${personal ? '词书笔记' : '词表'}</h2>${searchMarkup()}</div><div id="word-results"><p class="loading" role="status">正在打开词书…</p></div></section></div>`;
     try {
       const words = await bookWords(book);
@@ -638,10 +641,8 @@
   async function studyMaterial(words, spelling) {
     const entries = new Map([...new Set(words)].map(word => [word, practice.definition(word) ? word : null]));
     const missing = [...entries].filter(([, word]) => !word);
-    let pool = spelling ? [] : practice.optionsPool([...entries.values()].filter(Boolean));
-    const needsOptions = !spelling && new Set(pool.map(option => option.signature)).size < 4;
     let references;
-    if (missing.length || needsOptions) {
+    if (missing.length) {
       references = await referenceWords();
       for (const [word] of missing) {
         const found = references.get(word[0].toLowerCase());
@@ -651,9 +652,8 @@
           entries.set(word, entry);
         }
       }
-      if (!spelling) pool = practice.optionsPool([...entries.values()].filter(Boolean));
-      if (needsOptions) pool.push(...practice.optionsPool([...references.values()]));
     }
+    const pool = spelling ? [] : practice.optionsPool([...entries.values()].filter(Boolean));
     return {entries, pool, references};
   }
 
@@ -672,6 +672,11 @@
     try {
       state = readState();
       const book = getBook(id);
+      if (book?.needsRepair && (mode === 'smart' || mode === 'plan')) {
+        go(`book/${book.id}`);
+        openImport(book.id);
+        return;
+      }
       if (mode === 'smart' || mode === 'plan') {
         const today = savedPlanToday(book);
         if (today) {
@@ -698,7 +703,12 @@
           items = todayReviews().pending;
         } else {
           title = '生词复习';
-          items = savedItems();
+          const saved = savedItems();
+          items = saved.filter(item => !getBook(item.deckId)?.needsRepair);
+          if (saved.length && !items.length) {
+            alertUser('请先修复收藏单词的词书，再开始复习。');
+            return;
+          }
         }
         const pending = await resolveReviewWords(items);
         material = await studyMaterial(pending.map(card => card.word), spelling);
@@ -750,6 +760,11 @@
         else if (mode === 'smart' && todayReviews().pending.some(card => card.deckId === id)) go('review');
         else if (mode !== 'review') alertUser('这本词书今天暂无可练的词。可以切换词书继续学习。');
         return;
+      }
+      if (!spelling && queue.some(({word}) => practice.question(word, material.pool, 'meaning').choices.length < 4)) {
+        material.references ??= await referenceWords();
+        if (view !== currentView || session !== previousSession) return;
+        material.pool.push(...practice.optionsPool([...material.references.values()]));
       }
       if (!spelling && new Set(material.pool.map(option => option.signature)).size < 2) {
         alertUser('暂时无法加载中文选项，请稍后重试。');
@@ -1124,9 +1139,9 @@
     if (repairId && repairing?.kind !== 'personal') return;
     imported = null;
     importRequest++;
-    const instructions = repairing ? `重新选择「${safe(repairing.name)}」的原文件。预览后可更新这本词书，保留相同单词的学习记录、收藏和计划。`
+    const instructions = repairing ? `选择「${safe(repairing.name)}」的修正版词书或原 Word 文件。预览后可更新这本词书，保留相同单词的学习记录、收藏和计划。`
       : '像在 Word 里记笔记一样写。单词、词性和释义可以写在同一行，也可以分开写。只写英文也行。';
-    openDialog(repairing ? '用原文件修复词书' : '导入自己的词书', `<form id="import-form" data-repair-id="${safe(repairId ?? '')}"><p class="dialog-copy">${instructions}</p>
+    openDialog(repairing ? '修复这本词书' : '导入自己的词书', `<form id="import-form" data-repair-id="${safe(repairId ?? '')}"><p class="dialog-copy">${instructions}</p>
       <input id="book-file" type="file" accept=".docx,.doc,.txt,.xlsx,.csv,.tsv,.json,.jsonl" hidden>
       <button type="button" class="dropzone" id="dropzone" data-action="choose-file">${icon('upload')}<strong id="file-label">上传 Word 或 TXT</strong><small>选择文件，或直接拖进来</small></button>
       <label class="field">或直接粘贴笔记<textarea id="book-paste" rows="4" maxlength="200000" spellcheck="false" placeholder="agenda n. 议程；日程表&#10;seek to&#10;追求；试图&#10;thoughtful"></textarea></label>

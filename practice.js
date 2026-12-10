@@ -7,7 +7,9 @@
   const pronunciationPattern = new RegExp(`^(?:(?:${chinesePronunciationLabel}|${englishPronunciationLabel})\\s*[:：]?\\s*)?(?:\\[([^\\]\\n]+)\\]|/([^/\\n]+)/)\\s*`, 'iu');
   // Inside a headword line, recognize uppercase UK/US so “ask us” remains a phrase.
   const pronunciationOpening = new RegExp(`(?:\\s+${englishPronunciationLabel}|${chinesePronunciationLabel})\\s*[:：]?\\s*(?=[\\[/])|[\\[/]`, 'u');
-  const part = /^(?:adj|adv|prep|pron|conj|interj|det|num|aux|phr|vt|vi|v|n|a)\.\s*/iu;
+  const partNames = 'aadj|adj|adv|ad|prep|pron|conj|interj|int|det|num|aux|phr|art|abbr|v[.．]?[ti]|v|n|a|an|noun|verb|adjective|adverb|pronoun|preposition|conjunction|interjection|determiner|numeral';
+  const writtenPart = `(?:${partNames}|article)[.．,，:：]`;
+  const part = new RegExp(`^(?:${writtenPart}\\s*[/&]\\s*)*${writtenPart}\\s*(?:\\d+(?:[.．、，,:：)）]|\\s)\\s*)?`, 'iu');
   const choiceTypes = ['meaning', 'word', 'audio'];
   const groupSize = 5;
 
@@ -48,10 +50,17 @@
     return text.toLowerCase().replace(/[\p{P}\s]/gu, '');
   }
 
+  function senses(text) {
+    return text.replace(/[（(][^）)]*[）)]|\[[^\]]*\]/gu, '')
+      .split(/[、，,；;。\n]|\d+[.．、]/u)
+      .map(fragment => key(fragment.replace(part, '')))
+      .filter(fragment => hasChinese.test(fragment));
+  }
+
   function optionsPool(words) {
     return words.flatMap(word => {
       const clue = meaning(word);
-      return clue ? [{word:word[0], clue, signature:key(clue)}] : [];
+      return clue ? [{word:word[0], clue, signature:key(clue), senses:senses(definition(word))}] : [];
     });
   }
 
@@ -70,12 +79,14 @@
     const choices = [{label:target, correct:true}];
     const labels = new Set([key(target)]);
     const meanings = new Set([key(clue)]);
+    const correctSenses = new Set(senses(definition(word)));
     const start = Math.floor(Math.random() * pool.length);
     for (let offset = 0; offset < pool.length && choices.length < 4; offset++) {
       const item = pool[(start + offset) % pool.length];
       const label = type === 'word' ? item.word : item.clue;
       const signature = key(label);
-      if (item.word.toLowerCase() === word[0].toLowerCase() || labels.has(signature) || meanings.has(item.signature)) continue;
+      if (item.word.toLowerCase() === word[0].toLowerCase() || labels.has(signature) || meanings.has(item.signature) ||
+          item.senses.some(sense => correctSenses.has(sense))) continue;
       choices.push({label, correct:false});
       labels.add(signature);
       meanings.add(item.signature);
@@ -102,5 +113,5 @@
     return result;
   }
 
-  window.wordLabPractice = {splitPronunciation, splitPhoneticEntry, definition, meaning, optionsPool, question, tasks};
+  window.wordLabPractice = {splitPronunciation, splitPhoneticEntry, definition, meaning, optionsPool, question, tasks, partNames, writtenPart};
 })();

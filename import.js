@@ -8,18 +8,19 @@
     ['example', 'sentence', '例句', '英文例句'],
     ['exampletranslation', 'sentencetranslation', '例句翻译', '例句译文', '中文例句']
   ];
-  const partNames = 'adj|adv|prep|pron|conj|interj|det|num|aux|phr|art|v[.．]?[ti]|v|n|a|an|noun|verb|adjective|adverb|pronoun|preposition|conjunction|interjection|determiner|numeral';
-  const partOfSpeech = `(?:${partNames}|article)[.．]`;
-  const startsWithPart = new RegExp(`^(?:${partOfSpeech}(?=[\\s\\d\\p{Script=Han}：:，,、（(\\[]|$)|(?!(?:art|prep)\\b)(?:${partNames})\\s*(?=[\\p{Script=Han}：:]))`, 'iu');
-  const partLabel = `(?:${partNames})[.:]?(?:\\s*\\d+[.,、)]?)?`;
+  const {splitPronunciation, splitPhoneticEntry, partNames, writtenPart} = window.wordLabPractice;
+  const partOfSpeech = writtenPart;
+  const startsWithPart = new RegExp(`^(?:${partOfSpeech}(?=[\\s\\d<\\p{Script=Han}：:，,、（(\\[\\/]|$)|(?!(?:ad|art|prep)\\b)(?:${partNames})\\s*(?=[\\p{Script=Han}：:]))`, 'iu');
+  const partLabel = `(?:${partNames})[.:,]?(?:\\s*\\d+[.,、)]?)?`;
   const grammarHead = new RegExp(`^${partLabel}(?:(?:\\s*[/&,;+·、|]\\s*|\\s+)${partLabel})*$`, 'iu');
   const headAndPart = new RegExp(`^(.+?)\\s+(${partOfSpeech}.*)$`, 'iu');
   const joinedParts = new RegExp(`([\\p{Script=Han}；，。？！）】])\\s*(${partOfSpeech})`, 'gu');
   const hasChinese = /\p{Script=Han}/u;
-  const {splitPronunciation, splitPhoneticEntry} = window.wordLabPractice;
 
   function isGrammarLabel(value, meaning = '') {
     const label = String(value ?? '').normalize('NFKC').trim().replace(/^[([【]\s*|\s*[)\]】]$/gu, '');
+    if (/^(?:task|list)\s+\d+$/iu.test(label) && /(?:^|\n)序号\s*$/u.test(meaning)) return true;
+    if (/^ad$/iu.test(label)) return Boolean(meaning.trim()) && !/(?:广告|公元|advertis)/iu.test(meaning);
     // Both “art” and “prep” are also English words in their own right.
     if (/^(?:art|prep)$/iu.test(label)) return /^(?:冠词|介词|article|preposition)[.。]?$/iu.test(meaning.trim());
     return grammarHead.test(label);
