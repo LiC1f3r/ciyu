@@ -250,6 +250,7 @@ dialog::backdrop{background:#26174569;backdrop-filter:blur(2px)}
 @media(max-width:785px){.main-nav a{padding-inline:7px}}
 @media(max-width:570px){.main-nav a{padding-inline:4px;gap:3px;font-size:.77rem}.main-nav svg{width:14px;height:14px}.hero p{max-width:min(62%,22ch)}.hero h2{font-size:1.65rem}.quiz-card{padding-top:49px}.choice-grid{grid-template-columns:1fr}.choice-button{min-height:45px}.plan-grid{grid-template-columns:1fr;gap:10px}.plan-form,.plan-summary,.plan-calendar{padding:14px}.plan-table th,.plan-table td{padding:7px 4px}.plan-weekday{display:none}.plan-today{padding:12px}.plan-summary dt{font-size:.79rem}.plan-summary dd{font-size:1.45rem}}
 @media(max-width:355px){.main-nav [data-icon]{display:none}.hero-actions .button{font-size:.81rem}}
+@media(max-width:310px){.topbar-inner{grid-template-columns:minmax(0,1fr) auto}.main-nav a{padding-inline:2px}}
 
 .review-page .page-heading{align-items:start}
 .review-overview{background:linear-gradient(116deg,#fff 24%,#f6f0ff);padding:21px 24px;margin-bottom:15px}

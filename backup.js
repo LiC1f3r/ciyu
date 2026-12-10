@@ -4,6 +4,7 @@
   const format = 'ciyu-study-backup';
   const bookId = /^(?:toefl|sat|custom-[a-z0-9-]{1,80})$/u;
   const day = /^\d{4}-\d{2}-\d{2}$/u;
+  const kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
   const maxWordFieldLength = 12000;
   const map = value => value && typeof value === 'object' && !Array.isArray(value);
   const date = value => typeof value === 'string' && day.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`));
@@ -53,12 +54,43 @@
 
   function union(left, right, choose) {
     const result = {...left};
-    for (const [key, value] of Object.entries(right)) result[key] = Object.hasOwn(result,key) ? choose(result[key], value) : value;
+    for (const [key, value] of Object.entries(right)) result[key] = Object.hasOwn(result,key) ? choose(result[key], value, key) : value;
     return result;
   }
 
-  function merge(local, incoming) {
+  function mergeDefinitions(previous, incoming) {
+    const old = previous[1], added = incoming[1];
+    if (!old || !added || old === added) return old || added || '';
     const {definition} = window.wordLabPractice;
+    const hasChinese = entry => definition(entry).split('\n').some(line => line && !kana.test(line));
+    const ordered = !hasChinese(previous) && hasChinese(incoming) ? [added, old] : [old, added];
+    const lines = new Map();
+    for (const line of ordered.flatMap(value => value.split(/\r\n?|\n/u))) {
+      const trimmed = line.trim();
+      if (trimmed && !lines.has(trimmed)) lines.set(trimmed, line);
+    }
+    return [...lines.values()].join('\n').slice(0, maxWordFieldLength);
+  }
+
+  function isReviewRecord(state, key, record, review) {
+    const {REVIEW} = window.wordLabReview;
+    if (state.daily[review.day]?.[key] !== REVIEW) return false;
+    const date = new Date(record.last);
+    const localDay = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+      .map((part, index) => String(part).padStart(index ? 2 : 4, '0')).join('-');
+    return localDay === review.day;
+  }
+
+  function preferredRecord(local, incoming, previous, added, key) {
+    const oldReview = local.reviews[key], newReview = incoming.reviews[key];
+    if (oldReview && newReview && oldReview.day === newReview.day && oldReview.failed !== newReview.failed &&
+        isReviewRecord(local, key, previous, oldReview) && isReviewRecord(incoming, key, added, newReview)) {
+      return oldReview.failed ? added : previous;
+    }
+    return added.last > previous.last ? added : previous;
+  }
+
+  function merge(local, incoming) {
     const books = new Map(local.books.map(book => [book.id, book]));
     for (const book of incoming.books) {
       if (!books.has(book.id)) { books.set(book.id, book); continue; }
@@ -69,9 +101,7 @@
         const previous = words.get(key);
         if (!previous) { words.set(key, item); continue; }
         const merged = Array.from({length:Math.max(previous.length,item.length)}, (_, index) => previous[index] || item[index] || '');
-        if (previous[1] && !definition(previous) && definition(item)) {
-          merged[1] = `${item[1]}\n${previous[1]}`.slice(0, maxWordFieldLength);
-        }
+        if (merged.length > 1) merged[1] = mergeDefinitions(previous, item);
         if (previous[3] && previous[3] !== item[3]) merged[4] = previous[4] || '';
         if (!previous[3] && item[3]) merged[4] = item[4] || '';
         words.set(key, merged);
@@ -82,7 +112,7 @@
     const present = a.active !== 'toefl' || a.goal !== 20 || local.books.length || [a.records,a.bookmarks,a.plans].some(items => Object.keys(items).length);
     const preferences = present ? a : b;
     const bookExists = id => id === 'sat' || id === 'toefl' || books.has(id);
-    const records = union(a.records,b.records,(x,y) => ({...(y.last > x.last ? y : x), first:Math.min(x.first ?? x.last, y.first ?? y.last)}));
+    const records = union(a.records,b.records,(x,y,key) => ({...preferredRecord(a,b,x,y,key), first:Math.min(x.first ?? x.last, y.first ?? y.last)}));
     const bookmarks = union(a.bookmarks,b.bookmarks,(x,y) => y.added > x.added ? y : x);
     const plans = union(a.plans,b.plans,(x,y) => y.createdAt > x.createdAt ? y : x);
     const reviews = union(a.reviews,b.reviews,(x,y) => y.day > x.day || (y.day === x.day && !y.failed) ? y : x);

@@ -32,10 +32,17 @@
   function quota(plan, offset) {
     if (offset < 0 || offset >= plan.days) return 0;
     if (plan.mode === 'deadline') {
-      return Math.floor((offset + 1) * plan.total / plan.days) - Math.floor(offset * plan.total / plan.days);
+      return cumulativeQuota(plan, offset) - cumulativeQuota(plan, offset - 1);
     }
     return Math.min(plan.daily, plan.total - offset * plan.daily);
   }
 
-  window.wordLabPlan = {calculate, quota, dayNumber, dayKey};
+  function cumulativeQuota(plan, offset) {
+    if (offset < 0 || !plan.days) return 0;
+    if (offset >= plan.days - 1) return plan.total;
+    const elapsed = offset + 1;
+    return plan.mode === 'deadline' ? Math.floor(elapsed * plan.total / plan.days) : elapsed * plan.daily;
+  }
+
+  window.wordLabPlan = {calculate, quota, cumulativeQuota, dayNumber, dayKey};
 })();

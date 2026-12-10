@@ -2,7 +2,11 @@
   'use strict';
 
   const hasChinese = /\p{Script=Han}/u;
-  const pronunciationPattern = /^(?:(?:[英美](?:式|音)?|UK|US)\s*[:：]?\s*)?(?:\[([^\]\n]+)\]|\/([^/\n]+)\/)\s*/iu;
+  const chinesePronunciationLabel = '[英美](?:式)?(?:音标|音)?';
+  const englishPronunciationLabel = '(?:UK|US)';
+  const pronunciationPattern = new RegExp(`^(?:(?:${chinesePronunciationLabel}|${englishPronunciationLabel})\\s*[:：]?\\s*)?(?:\\[([^\\]\\n]+)\\]|/([^/\\n]+)/)\\s*`, 'iu');
+  // Inside a headword line, recognize uppercase UK/US so “ask us” remains a phrase.
+  const pronunciationOpening = new RegExp(`(?:\\s+${englishPronunciationLabel}|${chinesePronunciationLabel})\\s*[:：]?\\s*(?=[\\[/])|[\\[/]`, 'u');
   const part = /^(?:adj|adv|prep|pron|conj|interj|det|num|aux|phr|vt|vi|v|n|a)\.\s*/iu;
   const choiceTypes = ['meaning', 'word', 'audio'];
   const groupSize = 5;
@@ -17,6 +21,15 @@
       text = text.slice(match[0].length).replace(/^[:：]\s*/u, '');
     }
     return {text, phonetic};
+  }
+
+  function splitPhoneticEntry(line) {
+    const start = line.search(pronunciationOpening);
+    if (start <= 0) return null;
+    const word = line.slice(0, start).trim();
+    if (!/^[a-zà-ž][a-zà-ž\d\s’'-]*$/iu.test(word)) return null;
+    const {text, phonetic} = splitPronunciation(line.slice(start));
+    return phonetic ? {word, text, phonetic} : null;
   }
 
   function definition(word) {
@@ -89,5 +102,5 @@
     return result;
   }
 
-  window.wordLabPractice = {splitPronunciation, definition, meaning, optionsPool, question, tasks};
+  window.wordLabPractice = {splitPronunciation, splitPhoneticEntry, definition, meaning, optionsPool, question, tasks};
 })();

@@ -86,7 +86,9 @@
   }
 
   async function encode(snapshot) {
-    const stream = new Blob([JSON.stringify(snapshot)]).stream().pipeThrough(new CompressionStream('gzip'));
+    const input = new Blob([JSON.stringify(snapshot)]);
+    if (input.size > maxDecodedSize) throw new Error('词书和记录超过云端同步容量，可以在「备份与恢复」下载完整备份。');
+    const stream = input.stream().pipeThrough(new CompressionStream('gzip'));
     const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
     if (bytes.length > chunkSize * maxChunks) throw new Error('词书和记录超过云端同步容量，可以在「备份与恢复」下载完整备份。');
     return bytes;

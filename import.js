@@ -13,7 +13,7 @@
   const headAndPart = new RegExp(`^(.+?)\\s+(${partOfSpeech}.*)$`, 'iu');
   const joinedParts = new RegExp(`([\\p{Script=Han}；，。？！）】])\\s*(${partOfSpeech})`, 'gu');
   const hasChinese = /\p{Script=Han}/u;
-  const {splitPronunciation} = window.wordLabPractice;
+  const {splitPronunciation, splitPhoneticEntry} = window.wordLabPractice;
 
   function textMeaning(value) {
     return value.trim().replace(joinedParts, '$1\n$2').replace(/^\.\s*/u, '');
@@ -72,11 +72,8 @@
 
   function lineEntry(line) {
     const value = line.trim();
-    const headword = value.match(/^([a-zà-ž][a-zà-ž\d\s’'-]*?)\s*(?=\[|\/|[英美](?:式|音)?\s*[:：]?\s*[\[/])/iu);
-    if (headword) {
-      const {text, phonetic} = splitPronunciation(value.slice(headword[0].length));
-      if (phonetic) return [headword[1].trim(), textMeaning(text), phonetic];
-    }
+    const phoneticEntry = splitPhoneticEntry(value);
+    if (phoneticEntry) return [phoneticEntry.word, textMeaning(phoneticEntry.text), phoneticEntry.phonetic];
     const chineseAt = value.search(hasChinese);
     const head = chineseAt < 0 ? value : value.slice(0, chineseAt);
     const labelled = /(?:\t+|\s+[-–]\s+|\s*[：:｜|＝=—]\s*|[,，]\s*(?=(?:[\p{Script=Han}（(\[]|$)))/u.exec(head);
@@ -211,10 +208,11 @@
   function unpackJson(data) {
     if (Array.isArray(data)) return data;
     if (!data || typeof data !== 'object') return [];
+    if (data.format === 'ciyu-study-backup') throw new Error('这是词屿的备份文件，请在「备份与恢复」中打开。');
     for (const key of ['words', 'entries', 'vocabulary', 'items', 'data']) {
       if (Array.isArray(data[key])) return data[key];
     }
-    if (Object.keys(data).some(key => aliases[0].includes(headerKey(key)))) return [data];
+    if (normalize(data)) return [data];
     return Object.entries(data).map(([word, definition]) => [word, typeof definition === 'string' ? definition : '']);
   }
 

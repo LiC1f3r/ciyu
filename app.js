@@ -25,6 +25,7 @@
   const dialog = document.querySelector('#dialog');
   const toast = document.querySelector('#toast');
   const storageKey = 'ciyu-progress-v1';
+  const bookChangeKey = 'ciyu-books-revision';
   const backup = window.wordLabBackup;
   const accountButton = document.querySelector('#account-button');
   const toeflKeys = new Set(window.wordLabToeflKeys);
@@ -51,6 +52,8 @@
   let pasteTimeout;
   let importRequest = 0;
   let imported = null;
+  let booksRefresh = 0;
+  let pendingViewRefresh = false;
   window.wordLabDecks = {};
 
   function icon(name) {
@@ -250,6 +253,11 @@
     });
   }
 
+  function announceBookChange() {
+    try { localStorage.setItem(bookChangeKey, `${Date.now()}-${Math.random()}`); }
+    catch {}
+  }
+
   function deckCard(book) {
     const {seen} = bookStats(book.id);
     const count = book.count;
@@ -349,7 +357,12 @@
     if (!saved || !plan?.days) return {learned:0, target:0, left:0, message:saved ? '这本词书已学完。' : ''};
     if (today < plan.start) return {learned, target:0, left:0, message:`计划于 ${planDate.format(plan.start * dayMs)} 开始。`};
     const late = today > plan.end;
-    const target = Math.min(remaining + learned, late ? plan.daily : planner.quota(plan, today - plan.start));
+    let quota = late ? plan.daily : planner.quota(plan, today - plan.start);
+    if (!late && plan.mode === 'deadline') {
+      const earlier = [...history].reduce((total, [day, count]) => total + (day < key ? count : 0), 0);
+      quota = Math.max(0, planner.cumulativeQuota(plan, today - plan.start) - earlier);
+    }
+    const target = Math.min(remaining + learned, quota);
     const left = Math.min(remaining, Math.max(0, target - learned));
     return {learned, target, left, message:!remaining ? '这本词书已学完。' : late ? `计划结束后还有 ${number.format(remaining)} 个新词。` : target ? `今日新词 ${learned} / ${target}` : '今天的日程没有安排新词。'};
   }
@@ -414,10 +427,10 @@
       <p class="plan-finish">预计背完 <strong>${plan?.days ? planDate.format(plan.end * dayMs) : '–'}</strong></p>
       <p class="plan-note">日程按新词计算。已学词的复习会单独安排。</p></div>
       ${saved ? `<div class="panel plan-today"><strong>${safe(today.message)}</strong>${today.left ? `<button class="button primary" data-action="plan-start" data-id="${book.id}">开始今日新词</button>` : ''}</div>` : ''}`;
-    renderPlanCalendar(plan, history, Boolean(saved));
+    renderPlanCalendar(plan, history, Boolean(saved), today.target);
   }
 
-  function renderPlanCalendar(plan, history, saved) {
+  function renderPlanCalendar(plan, history, saved, todayTarget) {
     const target = document.querySelector('#plan-calendar-content');
     if (!plan?.days) {
       target.innerHTML = `<p class="loading">${plan ? '这本词书没有剩余新词。' : '有效的日期和词量会生成日程。'}</p>`;
@@ -431,7 +444,7 @@
       const offset = from + index;
       const time = (plan.start + offset) * dayMs;
       const key = planner.dayKey(plan.start + offset);
-      const quota = planner.quota(plan, offset);
+      const quota = saved && key === today ? todayTarget : planner.quota(plan, offset);
       const actual = history.get(key) ?? 0;
       const status = !saved || key > today ? '—' : `${actual} / ${quota} 词`;
       return `<tr class="${key === today ? 'plan-current' : ''}"><th scope="row"><time datetime="${key}">${planDate.format(time)}</time><span class="plan-weekday">${planWeekday.format(time)}</span>${key === today ? '<span class="today-tag">今天</span>' : ''}</th><td>${quota ? `${quota} 词` : '休息'}</td><td>${status}</td></tr>`;
@@ -510,6 +523,7 @@
     const kind = ['library', 'saved', 'book', 'plan', 'review'].includes(section) ? section : 'home';
     view = {kind, id, page:0};
     session = null;
+    pendingViewRefresh = false;
     const active = kind === 'book' ? 'library' : kind;
     document.querySelectorAll('[data-nav]').forEach(link => {
       if (link.dataset.nav === active) link.setAttribute('aria-current', 'page');
@@ -531,25 +545,26 @@
     return `<button class="icon-button" type="button" data-action="${action}" ${index == null ? '' : `data-index="${index}"`} aria-pressed="${marked}" aria-label="${label}" title="${label}">${icon('bookmark')}</button>`;
   }
 
-  function toggleBookmark(item, button) {
-    if (!item) return;
-    const key = itemKey(item.deckId, item.word);
-    let marked;
-    const saved = changeState(next => {
-      marked = !next.bookmarks[key];
-      if (marked) next.bookmarks[key] = {deckId:item.deckId, word:item.word, added:Date.now()};
-      else delete next.bookmarks[key];
-    });
-    if (!saved) return;
+  function showBookmarkState(button, marked) {
     const label = marked ? '取消收藏' : '收藏生词';
     button.setAttribute('aria-pressed', marked);
     button.setAttribute('aria-label', label);
     button.title = label;
+  }
+
+  function toggleBookmark(item, button) {
+    if (!item || !getBook(item.deckId)) return;
+    const key = itemKey(item.deckId, item.word);
+    const marked = button.getAttribute('aria-pressed') !== 'true';
+    const saved = changeState(next => {
+      if (marked) next.bookmarks[key] ??= {deckId:item.deckId, word:item.word, added:Date.now()};
+      else delete next.bookmarks[key];
+    });
+    if (!saved) return;
+    showBookmarkState(button, marked);
     if (view.kind === 'saved' && !session) {
-      const query = document.querySelector('#word-search')?.value ?? '';
-      renderSaved();
-      const search = document.querySelector('#word-search');
-      if (search) { search.value = query; renderWordResults(); search.focus(); }
+      refreshStoredView();
+      main.querySelector('#word-search')?.focus({preventScroll:true});
     }
     alertUser(marked ? '已加入生词本' : '已取消收藏');
   }
@@ -787,7 +802,8 @@
       ${feedback ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '答对了' : review ? '这次没答对，明天继续复习' : '这次没答对，稍后再练'}</p>${answerDetail(word)}` : ''}`;
     const footer = feedback ? nextQuestionButton() : '<button class="text-button" data-action="choice-skip">不认识，查看答案</button><p class="keys">可用数字键选择</p>';
     studyFrame(card, review ? reviewReasons[card.reason] : '选择练习', body, footer, {hideSound:!feedback && question.type !== 'meaning', extraClass:'quiz-card'});
-    if (feedback) main.querySelector('[data-action="advance"]')?.focus({preventScroll:true});
+    const focus = feedback ? '[data-action="advance"]' : audio ? '.listen-prompt button' : '.choice-button';
+    main.querySelector(focus)?.focus({preventScroll:true});
   }
 
   function renderStudy() {
@@ -813,6 +829,11 @@
   function recordGrade(grade) {
     const card = currentCard();
     if (!card) return false;
+    if (!getBook(card.deckId)) {
+      go('library');
+      alertUser('当前练习的词书已删除。');
+      return false;
+    }
     const now = Date.now();
     const day = dateKey(new Date(now));
     const key = itemKey(card.deckId, card.word);
@@ -910,7 +931,12 @@
 
   function openDialog(title, body) {
     dialog.innerHTML = `<div class="dialog-body"><div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="icon-button" data-action="close" aria-label="关闭">${icon('cross')}</button></div>${body}</div>`;
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      dialog.showModal();
+    } else {
+      const focus = dialog.querySelector('[autofocus], input:not([hidden]), textarea') ?? dialog.querySelector('.dialog-head button');
+      focus?.focus({preventScroll:true});
+    }
   }
 
   async function snapshot() {
@@ -921,9 +947,11 @@
     const local = await snapshot();
     const result = backup.merge(local, incoming);
     const oldBooks = new Map(local.books.map(book => [book.id, JSON.stringify(book)]));
-    await bookStorage('putMany', result.books.filter(book => oldBooks.get(book.id) !== JSON.stringify(book)));
+    const changedBooks = result.books.filter(book => oldBooks.get(book.id) !== JSON.stringify(book));
+    await bookStorage('putMany', changedBooks);
     customBooks = await bookStorage('getAll');
     const saved = changeState(next => Object.assign(next, backup.merge({state:next, books:local.books}, incoming).state));
+    if (changedBooks.length) announceBookChange();
     if (!saved) throw new Error('词书已保存，但浏览器空间不足，部分进度待恢复。请保留备份文件。');
   }
 
@@ -987,7 +1015,7 @@
 
   async function loadAccountService() {
     const configPath = 'firebase-config.js?v=6';
-    const accountPath = 'account.js?v=15';
+    const accountPath = 'account.js?v=18';
     await Promise.all([
       window.wordLabFirebaseConfig || loadScript(configPath),
       window.wordLabAccount || loadScript(accountPath)
@@ -1117,7 +1145,9 @@
       const reference = references.get(word[0].toLowerCase());
       if (!word[1] && reference?.[1]) {
         filled++;
-        for (let field = 1; field < word.length; field++) word[field] ||= reference[field] ?? '';
+        const details = withAnswerDetails(word, reference);
+        word[1] = reference[1];
+        for (let field = 2; field < word.length; field++) word[field] = details[field] ?? '';
       }
     }
     return filled;
@@ -1171,6 +1201,7 @@
       await bookStorage('put', book);
       customBooks.push(book);
       changeState(next => { next.active = id; });
+      announceBookChange();
       if (button.isConnected && dialog.open) dialog.close();
       go(`book/${id}`);
       alertUser(`已导入 ${number.format(book.count)} 个单词`);
@@ -1213,6 +1244,7 @@
         if (next.planBook === id) next.planBook = null;
         if (next.active === id) next.active = 'toefl';
       });
+      announceBookChange();
       if (dialog.open) dialog.close();
       go('library');
       alertUser('词书已删除');
@@ -1308,12 +1340,70 @@
     }
   });
 
-  dialog.addEventListener('close', () => { clearTimeout(pasteTimeout); importRequest++; imported = null; });
+  function refreshStoredView() {
+    if (!view.kind) return;
+    if (session) {
+      const card = currentCard();
+      const bookmark = main.querySelector('[data-action="study-mark"]');
+      if (card && bookmark) showBookmarkState(bookmark, Boolean(state.bookmarks[itemKey(card.deckId, card.word)]));
+      return;
+    }
+    if (dialog.open) { pendingViewRefresh = true; return; }
+    pendingViewRefresh = false;
+    if (view.kind === 'saved' || view.kind === 'book') {
+      const currentSearch = main.querySelector('#word-search');
+      const focused = currentSearch && document.activeElement === currentSearch;
+      if (view.kind === 'saved') renderSaved();
+      else renderBook(view.id);
+      const search = main.querySelector('#word-search');
+      if (!currentSearch || !search) return;
+      search.value = currentSearch.value;
+      if (view.kind === 'saved') renderWordResults();
+      if (focused) {
+        search.focus({preventScroll:true});
+        search.setSelectionRange(currentSearch.selectionStart, currentSearch.selectionEnd);
+      }
+    } else if (view.kind === 'plan' && view.planDirty && getBook(view.id)) {
+      const selector = main.querySelector('#plan-book');
+      selector.innerHTML = allBooks().map(book => `<option value="${safe(book.id)}">${safe(book.name)}</option>`).join('');
+      selector.value = view.id;
+      renderPlanOutput();
+    } else if (view.kind === 'review') {
+      renderReview();
+    } else {
+      renderRoute();
+    }
+  }
+
+  async function refreshBookStorage() {
+    const request = ++booksRefresh;
+    try {
+      const books = await bookStorage('getAll');
+      if (request !== booksRefresh) return;
+      customBooks = books;
+      state = readState();
+      if (session?.tasks.slice(session.index).some(task => !getBook(task.card.deckId))) {
+        go('library');
+        alertUser('当前练习里有词书已在其他标签页删除。');
+      } else {
+        refreshStoredView();
+      }
+    } catch {}
+  }
+
+  dialog.addEventListener('close', () => {
+    clearTimeout(pasteTimeout);
+    importRequest++;
+    imported = null;
+    if (pendingViewRefresh) refreshStoredView();
+  });
   window.addEventListener('hashchange', renderRoute);
   window.addEventListener('storage', event => {
-    if (event.key !== storageKey) return;
-    state = readState();
-    if (!session && !dialog.open) renderRoute();
+    if (event.key === bookChangeKey) refreshBookStorage();
+    if (event.key === storageKey) {
+      state = readState();
+      refreshStoredView();
+    }
   });
   function refreshDatedView() {
     if (session || dialog.open) return;
