@@ -25,6 +25,7 @@
   const dialog = document.querySelector('#dialog');
   const toast = document.querySelector('#toast');
   const storageKey = 'ciyu-progress-v1';
+  const listeningKey = 'ciyu-listening';
   const bookChangeKey = 'ciyu-books-revision';
   const backup = window.wordLabBackup;
   const accountButton = document.querySelector('#account-button');
@@ -294,6 +295,15 @@
     return `<button class="add-book ${extra}" data-action="import"><span class="small-icon">${icon('plus')}</span><span><strong>添加自己的词书</strong><small>上传 Word、TXT，或直接粘贴笔记</small></span></button>`;
   }
 
+  function includeListening() {
+    try { return localStorage.getItem(listeningKey) !== 'off'; }
+    catch { return true; }
+  }
+
+  function listeningOption() {
+    return `<label class="listening-option"><input type="checkbox" data-listening ${includeListening() ? 'checked' : ''}> 听力题</label>`;
+  }
+
   function renderHome() {
     const book = activeBook();
     const plan = savedPlanToday(book);
@@ -309,9 +319,9 @@
     main.innerHTML = `<div class="page-heading"><h1>今日学习</h1><span class="date-pill">${richLabel('calendar', safe(date))}</span></div>
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-content"><span class="hero-label">${richLabel('book', safe(book.name))}</span>
-          <h2 id="hero-title">今天背单词</h2><p>每组 5 词，三种选择题随机出现，每词各练一次。</p>
+          <h2 id="hero-title">今天背单词</h2><p>每组最多 5 词，英语选中文和中文选英语各一次，听力选做。</p>
           <div class="hero-actions"><button class="button primary" data-action="${plan ? 'plan-start' : 'start'}" data-id="${book.id}" ${plan && !plan.left ? 'disabled' : ''}>${richLabel('layers', plan ? (plan.left ? '开始今日新词' : '今日暂无新词待学') : '开始背词')}</button><a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '安排学习计划')}</a>
-          ${spellingReady(book, pending) ? spellingButton(book) : ''}</div>
+          ${listeningOption()}${spellingReady(book, pending) ? spellingButton(book) : ''}</div>
         </div><div class="hero-visual" aria-hidden="true"><img src="media/flashcards.webp" alt="" width="500" height="350"></div>
       </section>
       <div class="dashboard">
@@ -325,7 +335,7 @@
   }
 
   function renderLibrary() {
-    main.innerHTML = `<div class="page-heading"><div><h1>我的词书</h1><p>${allBooks().length} 本词书</p></div></div><div class="deck-grid list-grid">${allBooks().map(deckCard).join('')}</div>${addCard('library-add')}`;
+    main.innerHTML = `<div class="page-heading"><div><h1>我的词书</h1><p>${allBooks().length} 本词书</p></div>${listeningOption()}</div><div class="deck-grid list-grid">${allBooks().map(deckCard).join('')}</div>${addCard('library-add')}`;
   }
 
   function renderReview() {
@@ -341,7 +351,7 @@
     const pagination = pages > 1 ? `<div class="pagination"><span>第 ${view.page + 1} / ${pages} 页 · ${number.format(pending.length)} 词</span><div><button class="button outline" data-action="review-prev" ${view.page === 0 ? 'disabled' : ''}>上一页</button><button class="button outline" data-action="review-next" ${view.page + 1 >= pages ? 'disabled' : ''}>下一页</button></div></div>` : '';
     main.innerHTML = `<div class="subpage review-page"><div class="page-heading"><div><h1>每日复习</h1><p>昨天背过的词今天复习。答错的词明天再来，直到答对。</p></div><span class="date-pill">${richLabel('calendar', safe(date))}</span></div>
       <div class="panel review-overview"><div class="review-overview-top"><div><h2>今日复习进度</h2><p>已复习 <strong id="review-done">${number.format(done.length)}</strong> / ${number.format(pending.length + done.length)} 词${failed ? ` · ${number.format(failed)} 个错词将在明天继续` : ''}</p></div>
-      ${pending.length ? `<button class="button primary" data-action="review">${richLabel('layers', done.length ? '继续复习' : '开始复习')}</button>` : ''}</div>
+      ${pending.length ? `<div class="practice-actions">${listeningOption()}<button class="button primary" data-action="review">${richLabel('layers', done.length ? '继续复习' : '开始复习')}</button></div>` : ''}</div>
       <ul class="review-breakdown" aria-label="今日待复习词条">${Object.entries(buckets).map(([reason, count]) => `<li><strong data-reason="${reason}">${number.format(count)}</strong><span>${reviewReasons[reason]}</span></li>`).join('')}</ul></div>
       <section class="panel review-list"><div class="section-heading"><h2>待复习单词</h2><span id="review-pending">${number.format(pending.length)} 词</span></div>
       ${rows.length ? `<ul class="review-words">${rows.join('')}</ul>${pagination}` : `<div class="empty review-empty"><span class="deck-badge">${icon(done.length ? 'check' : 'clock')}</span><h3>${done.length ? '今天的可练复习已完成' : '今天暂时没有可练的复习词'}</h3><p>${failed ? '今天答错的词会出现在明天的复习里。' : '今天背过的词会在第二天出现在这里。'}</p></div>`}</section>
@@ -447,7 +457,7 @@
       <dl><div><dt>剩余新词</dt><dd>${number.format(remaining)} <span>词</span></dd></div><div><dt>${draft.mode === 'deadline' ? '单日最多' : '每日新词'}</dt><dd>${plan?.days ? number.format(plan.daily) : '–'} <span>词</span></dd></div><div><dt>计划用时</dt><dd>${plan?.days ? number.format(plan.days) : '–'} <span>天</span></dd></div></dl>
       <p class="plan-finish">预计背完 <strong>${plan?.days ? planDate.format(plan.end * dayMs) : '–'}</strong></p>
       <p class="plan-note">日程按新词计算。已学词的复习会单独安排。</p></div>
-      ${saved ? `<div class="panel plan-today"><strong>${safe(today.message)}</strong>${today.left ? `<button class="button primary" data-action="plan-start" data-id="${book.id}">开始今日新词</button>` : ''}</div>` : ''}`;
+      ${saved ? `<div class="panel plan-today"><strong>${safe(today.message)}</strong>${today.left ? `<div class="practice-actions">${listeningOption()}<button class="button primary" data-action="plan-start" data-id="${book.id}">开始今日新词</button></div>` : ''}</div>` : ''}`;
     renderPlanCalendar(plan, history, Boolean(saved), today.target);
   }
 
@@ -491,7 +501,7 @@
 
   function renderSaved() {
     view.items = savedItems();
-    main.innerHTML = `<div class="subpage"><div class="page-heading"><div><h1>生词本</h1><p>已收藏 ${number.format(view.items.length)} 词</p></div><button class="button primary" data-action="saved-start" ${view.items.length ? '' : 'disabled'}>${richLabel('layers', '复习生词')}</button></div>${view.items.length ? `<section class="panel word-list"><div class="section-heading"><h2>收藏的单词</h2>${searchMarkup()}</div><div id="word-results"></div></section>` : `<div class="panel empty"><span class="deck-badge">${icon('bookmark')}</span><h2>还没有收藏的单词</h2><p>在练习或词书里点收藏，就能在这里集中复习。</p><a class="button secondary" href="#library">打开词书</a></div>`}</div>`;
+    main.innerHTML = `<div class="subpage"><div class="page-heading"><div><h1>生词本</h1><p>已收藏 ${number.format(view.items.length)} 词</p></div><div class="practice-actions">${view.items.length ? listeningOption() : ''}<button class="button primary" data-action="saved-start" ${view.items.length ? '' : 'disabled'}>${richLabel('layers', '复习生词')}</button></div></div>${view.items.length ? `<section class="panel word-list"><div class="section-heading"><h2>收藏的单词</h2>${searchMarkup()}</div><div id="word-results"></div></section>` : `<div class="panel empty"><span class="deck-badge">${icon('bookmark')}</span><h2>还没有收藏的单词</h2><p>在练习或词书里点收藏，就能在这里集中复习。</p><a class="button secondary" href="#library">打开词书</a></div>`}</div>`;
     if (view.items.length) renderWordResults();
   }
 
@@ -504,7 +514,7 @@
     const personal = book.kind === 'personal';
     main.innerHTML = `<div class="subpage"><a class="text-button back-link" href="#library">${richLabel('books', '返回词书')}</a>
       <div class="panel detail-head"><div class="deck-head"><span class="deck-badge ${book.kind}">${icon(book.icon)}</span><div><h1>${safe(book.name)}</h1><p>${number.format(book.count)} 词 · 已学 ${number.format(stats.seen)} 词 · 今日待复习 ${number.format(due)} 词</p></div></div>
-      <div class="detail-actions"><button class="button primary" data-action="start" data-id="${book.id}">${richLabel('layers', '开始背词')}</button><a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '学习计划')}</a></div>
+      <div class="detail-actions"><button class="button primary" data-action="start" data-id="${book.id}">${richLabel('layers', '开始背词')}</button><a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '学习计划')}</a>${listeningOption()}</div>
       ${personal ? `<div class="practice-links"><button class="text-button" data-action="repair-book" data-id="${book.id}">用文件修复词书</button> <button class="text-button" data-action="remove-book" data-id="${book.id}">删除词书</button>${book.needsRepair ? '<p class="account-feedback" role="status">检测到旧版 Word 导入造成释义错位。请用修正版词书或原 Word 文件修复后再练习。</p>' : book.hiddenLabels ? `<p class="account-feedback">已跳过 ${number.format(book.hiddenLabels)} 个误导入的词性标签。可以用文件重新配对释义。</p>` : ''}</div>` : ''}</div>
       <section class="panel word-list ${personal ? 'note-list' : ''}"><div class="section-heading"><h2>${personal ? '词书笔记' : '词表'}</h2>${searchMarkup()}</div><div id="word-results"><p class="loading" role="status">正在打开词书…</p></div></section></div>`;
     try {
@@ -661,7 +671,7 @@
   }
 
   function beginPractice({mode, id, title, pool}, queue) {
-    const tasks = practice.tasks(queue, mode === 'spell');
+    const tasks = practice.tasks(queue, mode === 'spell', includeListening());
     session = {mode, id, title, queue, pool, tasks, groups:tasks.at(-1).groupNumber,
       index:0, feedback:null, wrong:new Set(), correct:0, incorrect:0};
     renderStudy();
@@ -836,7 +846,8 @@
     if (audio && !feedback) prompt = `<div class="listen-prompt"><button class="button primary" data-action="study-sound">${richLabel('sound', '播放发音')}</button></div>`;
     const body = `<span class="card-kind">${practiceLabels[question.type]}</span>${prompt}<div class="choice-grid">${question.choices.map((option, index) => studyChoice(option, index, question, feedback)).join('')}</div>
       ${feedback ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '答对了' : review ? '这次没答对，明天继续复习' : '这次没答对，稍后再练'}</p>${answerDetail(word)}` : ''}`;
-    const footer = feedback ? nextQuestionButton() : '<button class="text-button" data-action="choice-skip">不认识，查看答案</button><p class="keys">可用数字键选择</p>';
+    const skipListening = audio ? '<button class="button outline" data-action="listening-skip">跳过听力题</button>' : '';
+    const footer = feedback ? nextQuestionButton() : `<div class="quiz-actions">${skipListening}<button class="text-button" data-action="choice-skip">不认识，查看答案</button></div><p class="keys">可用数字键选择</p>`;
     studyFrame(card, review ? reviewReasons[card.reason] : '选择练习', body, footer, {hideSound:!feedback && question.type !== 'meaning', extraClass:'quiz-card'});
     const focus = feedback ? '[data-action="advance"]' : audio ? '.listen-prompt button' : '.choice-button';
     main.querySelector(focus)?.focus({preventScroll:true});
@@ -921,6 +932,14 @@
     }
     session.feedback = feedback;
     renderStudy();
+  }
+
+  function skipListening() {
+    const task = currentTask();
+    if (task?.type !== 'audio' || session.feedback) return;
+    if (task.last && !recordGrade(session.wrong.has(task.card) ? 'again' : 'good')) return;
+    window.speechSynthesis?.cancel();
+    advance();
   }
 
   function advance() {
@@ -1263,7 +1282,7 @@
   }
 
   function openHelp() {
-    openDialog('词库来源与使用帮助', `<ul class="help-list"><li>每组最多 5 词，英语选中文、中文选英语和听音选中文各答一次，题目随机出现。做完一词的三题后计入进度。发音由浏览器提供。</li><li>完成当天的学习和每日复习后，可以选择看中文拼写当天练过的词。</li><li>每日复习按本地日期安排。昨天背过的词进入今天的复习，错词从次日起继续出现，漏做的词保留在待办。</li><li>上传 Word（.docx）、TXT 或直接粘贴单词笔记。词书、收藏、进度和计划保存在当前浏览器。</li><li>托福和 SAT 开源备考词表与例句来自 <a href="https://github.com/KyleBing/english-vocabulary/tree/731240a848dca14e2cf17510f384312b788863c1" target="_blank" rel="noopener">KyleBing/english-vocabulary</a>（<a href="data/VOCABULARY-LICENSE.txt" target="_blank" rel="noopener">BSD 许可</a>），释义结合 <a href="https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a" target="_blank" rel="noopener">ECDICT</a>（<a href="data/ECDICT-LICENSE.txt" target="_blank" rel="noopener">MIT 许可</a>）。</li><li>导入功能使用 <a href="vendor/fflate-LICENSE.txt" target="_blank" rel="noopener">fflate</a> 和 <a href="vendor/SheetJS-LICENSE.txt" target="_blank" rel="noopener">SheetJS Community Edition</a>。</li></ul>`);
+    openDialog('词库来源与使用帮助', `<ul class="help-list"><li>每组最多 5 词，英语选中文和中文选英语各答一次，听力选做。可以在练习前关闭听力，或在遇到听力题时跳过。跳过的听力题不计入错词。发音由浏览器提供。</li><li>完成当天的学习和每日复习后，可以选择看中文拼写当天练过的词。</li><li>每日复习按本地日期安排。昨天背过的词进入今天的复习，错词从次日起继续出现，漏做的词保留在待办。</li><li>上传 Word（.docx）、TXT 或直接粘贴单词笔记。词书、收藏、进度和计划保存在当前浏览器。</li><li>托福和 SAT 开源备考词表与例句来自 <a href="https://github.com/KyleBing/english-vocabulary/tree/731240a848dca14e2cf17510f384312b788863c1" target="_blank" rel="noopener">KyleBing/english-vocabulary</a>（<a href="data/VOCABULARY-LICENSE.txt" target="_blank" rel="noopener">BSD 许可</a>），释义结合 <a href="https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a" target="_blank" rel="noopener">ECDICT</a>（<a href="data/ECDICT-LICENSE.txt" target="_blank" rel="noopener">MIT 许可</a>）。</li><li>导入功能使用 <a href="vendor/fflate-LICENSE.txt" target="_blank" rel="noopener">fflate</a> 和 <a href="vendor/SheetJS-LICENSE.txt" target="_blank" rel="noopener">SheetJS Community Edition</a>。</li></ul>`);
   }
 
   function openGoal() {
@@ -1345,6 +1364,7 @@
       case 'plan-start': start('plan', id, button); break;
       case 'choice': answerChoice(Number(index)); break;
       case 'choice-skip': answerChoice(-1); break;
+      case 'listening-skip': skipListening(); break;
       case 'spell-skip': answerSpelling(''); break;
       case 'advance': advance(); break;
       case 'remove-book': askDelete(id); break;
@@ -1379,6 +1399,14 @@
 
   document.addEventListener('change', event => {
     if (event.target.id === 'plan-book') go(`plan/${event.target.value}`);
+    const input = event.target;
+    if (input.matches('[data-listening]')) {
+      try { localStorage.setItem(listeningKey, input.checked ? 'on' : 'off'); }
+      catch {
+        input.checked = includeListening();
+        alertUser('无法保存听力设置。');
+      }
+    }
   });
 
   document.addEventListener('keydown', event => {
@@ -1455,6 +1483,9 @@
   window.addEventListener('hashchange', renderRoute);
   window.addEventListener('storage', event => {
     if (event.key === bookChangeKey) refreshBookStorage();
+    if (event.key === listeningKey) {
+      for (const input of main.querySelectorAll('[data-listening]')) input.checked = includeListening();
+    }
     if (event.key === storageKey) {
       state = readState();
       refreshStoredView();

@@ -144,8 +144,8 @@
     return {type, clue, choices:shuffle(choices)};
   }
 
-  function tasks(cards, spelling = false) {
-    const types = spelling ? ['spell'] : choiceTypes;
+  function tasks(cards, spelling = false, includeListening = true) {
+    const types = spelling ? ['spell'] : choiceTypes.filter(type => includeListening || type !== 'audio');
     const result = [];
     for (let start = 0; start < cards.length; start += groupSize) {
       const group = cards.slice(start, start + groupSize);

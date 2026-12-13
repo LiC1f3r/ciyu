@@ -115,6 +115,9 @@ h1{font-size:clamp(1.95rem,4vw,2.58rem);font-weight:800;letter-spacing:-.038em;l
 .detail-head h1{font-size:clamp(1.58rem,3vw,2.07rem);overflow-wrap:anywhere}
 .detail-head p{font-size:.9rem;color:var(--muted);margin-top:5px}
 .detail-actions{display:flex;gap:8px;flex-wrap:wrap}
+.practice-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.listening-option{display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:4px 10px;border:1px solid var(--line);border-radius:10px;background:var(--white);color:var(--ink);font-size:.88rem;font-weight:650;white-space:nowrap;cursor:pointer}
+.listening-option input{accent-color:var(--purple);width:16px;height:16px;margin:0}
 .word-list{padding:19px 22px}
 .word-list .section-heading{flex-wrap:wrap}
 .word-list h2{font-size:1.11rem}
@@ -154,6 +157,7 @@ h1{font-size:clamp(1.95rem,4vw,2.58rem);font-weight:800;letter-spacing:-.038em;l
 .answer-example{margin-top:12px}
 .answer-example .example-translation{color:var(--muted);margin-top:3px;font-size:.9rem}
 .study-footer{margin-top:17px;text-align:center}
+.quiz-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 16px}
 .study-footer .reveal{min-width:min(260px,100%)}
 .study-footer .keys{font-size:.85rem;color:var(--muted);margin-top:10px}
 .study-prompt{max-width:55ch;white-space:pre-line;overflow-wrap:anywhere;font-size:1.14rem}
