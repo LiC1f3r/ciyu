@@ -349,7 +349,7 @@
     view.page = Math.min(view.page, pages - 1);
     const rows = pending.slice(view.page * limit, (view.page + 1) * limit).map(item => `<li><span><strong lang="en">${safe(item.word[0])}</strong><span class="review-book">${safe(getBook(item.deckId).name)}</span></span><span class="review-reason ${item.reason}">${reviewReasons[item.reason]}</span></li>`);
     const pagination = pages > 1 ? `<div class="pagination"><span>第 ${view.page + 1} / ${pages} 页 · ${number.format(pending.length)} 词</span><div><button class="button outline" data-action="review-prev" ${view.page === 0 ? 'disabled' : ''}>上一页</button><button class="button outline" data-action="review-next" ${view.page + 1 >= pages ? 'disabled' : ''}>下一页</button></div></div>` : '';
-    main.innerHTML = `<div class="subpage review-page"><div class="page-heading"><div><h1>每日复习</h1><p>昨天背过的词今天复习。答错的词明天再来，直到答对。</p></div><span class="date-pill">${richLabel('calendar', safe(date))}</span></div>
+    main.innerHTML = `<div class="subpage review-page"><div class="page-heading"><div><h1>每日复习</h1><p>复习昨天背过的词。每组错题在组末重练，直到答对。</p></div><span class="date-pill">${richLabel('calendar', safe(date))}</span></div>
       <div class="panel review-overview"><div class="review-overview-top"><div><h2>今日复习进度</h2><p>已复习 <strong id="review-done">${number.format(done.length)}</strong> / ${number.format(pending.length + done.length)} 词${failed ? ` · ${number.format(failed)} 个错词将在明天继续` : ''}</p></div>
       ${pending.length ? `<div class="practice-actions">${listeningOption()}<button class="button primary" data-action="review">${richLabel('layers', done.length ? '继续复习' : '开始复习')}</button></div>` : ''}</div>
       <ul class="review-breakdown" aria-label="今日待复习词条">${Object.entries(buckets).map(([reason, count]) => `<li><strong data-reason="${reason}">${number.format(count)}</strong><span>${reviewReasons[reason]}</span></li>`).join('')}</ul></div>
@@ -612,7 +612,7 @@
     speechSynthesis.speak(speech);
   }
 
-  function currentTask() { return session?.tasks[session.index]; }
+  function currentTask() { return session?.correcting ? session.retries[0] : session?.tasks[session.index]; }
 
   function currentCard() { return currentTask()?.card; }
 
@@ -672,8 +672,10 @@
 
   function beginPractice({mode, id, title, pool}, queue) {
     const tasks = practice.tasks(queue, mode === 'spell', includeListening());
+    const remaining = new Map();
+    for (const {card} of tasks) remaining.set(card, (remaining.get(card) ?? 0) + 1);
     session = {mode, id, title, queue, pool, tasks, groups:tasks.at(-1).groupNumber,
-      index:0, feedback:null, wrong:new Set(), correct:0, incorrect:0};
+      index:0, feedback:null, remaining, retries:[], correcting:false, wrong:new Set()};
     renderStudy();
     window.scrollTo(0, 0);
   }
@@ -798,9 +800,8 @@
     finally { if (button?.isConnected) button.disabled = false; }
   }
 
-  function scheduleFor(item, grade, records = state.records) {
+  function scheduleFor(item, records) {
     const previous = records[itemKey(item.deckId, item.word)]?.stage ?? -1;
-    if (grade === 'again') return {stage:-1, days:0};
     const stage = Math.min(stages.length - 1, previous + 1);
     return {stage, days:stages[stage]};
   }
@@ -816,16 +817,27 @@
 
   function studyFrame(card, label, body, footer, options = {}) {
     const {word, deckId} = card;
-    const {groupNumber, step, groupTotal} = currentTask();
-    const answered = session.feedback ? step : step - 1;
+    const {groupNumber, step, groupTotal} = session.tasks[session.index];
+    const answered = session.correcting || session.feedback ? step : step - 1;
+    const progress = session.correcting
+      ? `错题重练 · 第 ${groupNumber} / ${session.groups} 组 · 剩余 ${session.retries.length - Number(Boolean(session.feedback?.correct))} 题`
+      : `${label} · 第 ${groupNumber} / ${session.groups} 组 · 本组第 ${step} / ${groupTotal} 题`;
     const pronunciation = options.hideSound ? '' : `<button class="icon-button" data-action="study-sound" aria-label="发音" title="发音">${icon('sound')}</button>`;
-    main.innerHTML = `<div class="study"><div class="study-head"><button class="button outline" data-action="exit">退出练习</button><div><h1>${safe(session.title)}</h1><p>${label} · 第 ${groupNumber} / ${session.groups} 组 · 本组第 ${step} / ${groupTotal} 题</p></div></div>
+    main.innerHTML = `<div class="study"><div class="study-head"><button class="button outline" data-action="exit">退出练习</button><div><h1>${safe(session.title)}</h1><p>${progress}</p></div></div>
       <div class="progress-track study-progress" role="progressbar" aria-label="本组答题进度" aria-valuenow="${answered}" aria-valuemin="0" aria-valuemax="${groupTotal}"><span class="progress-fill" style="width:${answered / groupTotal * 100}%"></span></div>
       <section class="panel flashcard ${options.extraClass ?? ''}" aria-label="单词卡片"><div class="card-tools">${pronunciation}${bookmarkButton(deckId, word)}</div>${body}</section><div class="study-footer">${footer}</div></div>`;
   }
 
   function nextQuestionButton() {
-    const label = session.index + 1 === session.tasks.length ? '查看结果' : currentTask().lastInGroup ? '下一组' : '下一题';
+    let label = '下一题';
+    if (session.correcting) {
+      if (session.feedback.correct && session.retries.length === 1) {
+        label = session.index + 1 === session.tasks.length ? '查看结果' : '下一组';
+      }
+    } else if (currentTask().lastInGroup) {
+      if (session.retries.length) label = '重练本组错题';
+      else label = session.index + 1 === session.tasks.length ? '查看结果' : '下一组';
+    }
     return `<button class="button primary reveal" data-action="advance">${label}</button>`;
   }
 
@@ -845,8 +857,8 @@
     if (question.type === 'word' && !feedback) prompt = `<p class="study-prompt">${safe(question.clue)}</p>`;
     if (audio && !feedback) prompt = `<div class="listen-prompt"><button class="button primary" data-action="study-sound">${richLabel('sound', '播放发音')}</button></div>`;
     const body = `<span class="card-kind">${practiceLabels[question.type]}</span>${prompt}<div class="choice-grid">${question.choices.map((option, index) => studyChoice(option, index, question, feedback)).join('')}</div>
-      ${feedback ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '答对了' : review ? '这次没答对，明天继续复习' : '这次没答对，稍后再练'}</p>${answerDetail(word)}` : ''}`;
-    const skipListening = audio ? '<button class="button outline" data-action="listening-skip">跳过听力题</button>' : '';
+      ${feedback ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '答对了' : '这次没答对，本组再练'}</p>${answerDetail(word)}` : ''}`;
+    const skipListening = audio && !session.correcting ? '<button class="button outline" data-action="listening-skip">跳过听力题</button>' : '';
     const footer = feedback ? nextQuestionButton() : `<div class="quiz-actions">${skipListening}<button class="text-button" data-action="choice-skip">不认识，查看答案</button></div><p class="keys">可用数字键选择</p>`;
     studyFrame(card, review ? reviewReasons[card.reason] : '选择练习', body, footer, {hideSound:!feedback && question.type !== 'meaning', extraClass:'quiz-card'});
     const focus = feedback ? '[data-action="advance"]' : audio ? '.listen-prompt button' : '.choice-button';
@@ -865,7 +877,7 @@
       return;
     }
     const answer = feedback
-      ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '拼写正确' : '正确拼写'} · <span lang="en">${safe(word[0])}</span></p>`
+      ? `<p class="study-feedback ${feedback.correct ? 'correct' : ''}" role="status">${feedback.correct ? '拼写正确' : '本组再练，正确拼写是'} <span lang="en">${safe(word[0])}</span></p>`
       : '<form class="spell-form" id="spell-form"><input id="spell-input" aria-label="输入英文单词" placeholder="输入英文单词" autocapitalize="none" autocomplete="off" spellcheck="false" lang="en" required><button class="button primary" type="submit">检查拼写</button></form>';
     const body = `<span class="card-kind">${practiceLabels.spell}</span><p class="study-prompt">${safe(practice.meaning(word))}</p>${answer}${feedback ? answerDetail(word) : ''}`;
     const footer = feedback ? nextQuestionButton() : '<button class="text-button" data-action="spell-skip">想不起来，查看答案</button>';
@@ -873,9 +885,7 @@
     main.querySelector(feedback ? '[data-action="advance"]' : '#spell-input')?.focus({preventScroll:true});
   }
 
-  function recordGrade(grade) {
-    const card = currentCard();
-    if (!card) return false;
+  function recordCompletedWord(card) {
     if (!isCurrentBookWord(card)) {
       go('library');
       alertUser('当前练习的词书已删除。');
@@ -885,24 +895,20 @@
     const day = dateKey(new Date(now));
     const key = itemKey(card.deckId, card.word);
     const review = session.mode === 'review';
-    const failed = grade === 'again';
     let alreadyReviewed = false;
     if (!changeState(next => {
       if (review && next.reviews[key]?.day >= day) { alreadyReviewed = true; return; }
       if ((session.mode === 'smart' || session.mode === 'plan') && (next.daily[day]?.[key] & dailyReview.STUDY)) return;
-      const interval = scheduleFor(card, grade, next.records);
+      const interval = scheduleFor(card, next.records);
       const first = next.records[key]?.first ?? next.records[key]?.last ?? now;
       const word = belongsToBook(card, card.deckId) ? [card.word[0]] : card.word;
-      const due = review && failed ? new Date(`${planner.dayKey(planner.dayNumber(day) + 1)}T00:00:00`).getTime()
-        : now + (interval.days ? interval.days * dayMs : 300000);
+      const due = now + (interval.days ? interval.days * dayMs : 300000);
       next.records[key] = {deckId:card.deckId, word, stage:interval.stage, first, last:now, due};
       const log = next.daily[day] ??= {};
       log[key] = (log[key] || 0) | (review ? dailyReview.REVIEW : dailyReview.STUDY);
-      if (review) next.reviews[key] = {day, failed, reason:card.reason};
+      if (review) next.reviews[key] = {day, failed:false, reason:card.reason};
     })) return false;
-    if (alreadyReviewed) { alertUser('这条单词今天已经复习过。'); advance(); return false; }
-    if (failed) session.incorrect++;
-    if (grade === 'good') session.correct++;
+    if (alreadyReviewed) alertUser('这条单词今天已经复习过。');
     return true;
   }
 
@@ -921,38 +927,55 @@
   }
 
   function answer(feedback) {
-    const {card, last} = currentTask();
-    if (session.mode === 'spell') {
-      if (feedback.correct) session.correct++;
-      else session.incorrect++;
+    const task = currentTask();
+    if (feedback.correct) {
+      if (!finishTask(task.card)) return;
     } else {
-      const failed = !feedback.correct || session.wrong.has(card);
-      if (last && !recordGrade(failed ? 'again' : 'good')) return;
-      if (failed) session.wrong.add(card);
+      session.wrong.add(task.card);
+      if (!session.correcting) session.retries.push(task);
     }
     session.feedback = feedback;
     renderStudy();
   }
 
+  function finishTask(card) {
+    const remaining = session.remaining.get(card) - 1;
+    if (remaining === 0 && session.mode !== 'spell' && !recordCompletedWord(card)) return false;
+    session.remaining.set(card, remaining);
+    return true;
+  }
+
   function skipListening() {
     const task = currentTask();
-    if (task?.type !== 'audio' || session.feedback) return;
-    if (task.last && !recordGrade(session.wrong.has(task.card) ? 'again' : 'good')) return;
+    if (task?.type !== 'audio' || session.correcting || session.feedback) return;
+    if (!finishTask(task.card)) return;
     window.speechSynthesis?.cancel();
     advance();
   }
 
   function advance() {
-    session.index++;
+    const current = currentTask();
+    if (!current) return;
+    if (session.correcting) {
+      const task = session.retries.shift();
+      if (!session.feedback.correct) session.retries.push(task);
+      session.correcting = session.retries.length > 0;
+      if (!session.correcting) session.index++;
+    } else if (current.lastInGroup && session.retries.length) {
+      session.correcting = true;
+    } else {
+      session.index++;
+    }
     session.feedback = null;
     session.question = undefined;
     renderStudy();
   }
 
   function renderSummary() {
-    const {mode, id, queue, incorrect, correct} = session;
+    const {mode, id, queue, wrong} = session;
+    const corrections = wrong.size ? ` · 重练答对 ${number.format(wrong.size)} 词` : '';
     if (mode === 'spell') {
-      main.innerHTML = `<div class="study"><div class="panel empty"><span class="deck-badge">${icon('check')}</span><h1>拼写练习完成</h1><p>拼写正确 ${correct} 词 · 答错 ${incorrect} 词</p><div class="result-actions"><button class="button primary" data-action="exit">结束拼写</button></div></div></div>`;
+      main.innerHTML = `<div class="study"><div class="panel empty"><span class="deck-badge">${icon('check')}</span><h1>拼写练习完成</h1><p>首轮拼对 ${queue.length - wrong.size} 词${corrections}</p><div class="result-actions"><button class="button primary" data-action="exit">结束拼写</button></div></div></div>`;
       main.querySelector('[data-action="exit"]')?.focus({preventScroll:true});
       return;
     }
@@ -964,7 +987,7 @@
     if (mode === 'review') {
       const failures = done.filter(item => item.failed).length;
       heading = pending.length ? '完成本次复习' : '今日复习完成';
-      result = `今天已复习 ${number.format(done.length)} 词，答对 ${number.format(done.length - failures)} 词。${failures ? ` ${number.format(failures)} 个错词明天继续。` : ''}${missing.length ? `另有 ${number.format(missing.length)} 词待补中文释义。` : ''}`;
+      result = `今天已复习 ${number.format(done.length)} 词，答对 ${number.format(done.length - failures)} 词。${wrong.size ? ` 本次重练答对 ${number.format(wrong.size)} 词。` : ''}${failures ? ` ${number.format(failures)} 个错词明天继续。` : ''}${missing.length ? `另有 ${number.format(missing.length)} 词待补中文释义。` : ''}`;
       actions = `<a class="button outline" href="#review">返回每日复习</a>
         ${pending.length ? '<button class="button primary" data-action="review">继续复习</button>' : '<a class="button primary" href="#home">返回今日学习</a>'}`;
     } else {
@@ -975,7 +998,7 @@
         ? `<button class="button primary" data-action="${nextAction}" data-id="${id}">继续今日学习</button>`
         : '<a class="button primary" href="#library">选择词书继续学习</a>';
       heading = '完成本次练习';
-      result = `本次 ${queue.length} 词 · 全部答对 ${correct} 词 · ${incorrect} 词需要再练`;
+      result = `本次 ${queue.length} 词 · ${wrong.size ? '首轮全对' : '全部答对'} ${queue.length - wrong.size} 词${corrections}`;
       actions = `${mode === 'plan' ? `<a class="button outline" href="#plan/${id}">返回学习计划</a>` : '<button class="button outline" data-action="exit">结束练习</button>'}
         ${nextStudy}
         ${pending.length ? '<a class="button secondary" href="#review">去每日复习</a>' : ''}`;
@@ -1282,7 +1305,7 @@
   }
 
   function openHelp() {
-    openDialog('词库来源与使用帮助', `<ul class="help-list"><li>每组最多 5 词，英语选中文和中文选英语各答一次，听力选做。可以在练习前关闭听力，或在遇到听力题时跳过。跳过的听力题不计入错词。发音由浏览器提供。</li><li>完成当天的学习和每日复习后，可以选择看中文拼写当天练过的词。</li><li>每日复习按本地日期安排。昨天背过的词进入今天的复习，错词从次日起继续出现，漏做的词保留在待办。</li><li>上传 Word（.docx）、TXT 或直接粘贴单词笔记。词书、收藏、进度和计划保存在当前浏览器。</li><li>托福和 SAT 开源备考词表与例句来自 <a href="https://github.com/KyleBing/english-vocabulary/tree/731240a848dca14e2cf17510f384312b788863c1" target="_blank" rel="noopener">KyleBing/english-vocabulary</a>（<a href="data/VOCABULARY-LICENSE.txt" target="_blank" rel="noopener">BSD 许可</a>），释义结合 <a href="https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a" target="_blank" rel="noopener">ECDICT</a>（<a href="data/ECDICT-LICENSE.txt" target="_blank" rel="noopener">MIT 许可</a>）。</li><li>导入功能使用 <a href="vendor/fflate-LICENSE.txt" target="_blank" rel="noopener">fflate</a> 和 <a href="vendor/SheetJS-LICENSE.txt" target="_blank" rel="noopener">SheetJS Community Edition</a>。</li></ul>`);
+    openDialog('词库来源与使用帮助', `<ul class="help-list"><li>每组最多 5 词，英语选中文和中文选英语各答一次，听力选做。可以在练习前关闭听力，或在遇到听力题时跳过。跳过的听力题不计入错词。答错的题在本组末尾重练，直到答对。发音由浏览器提供。</li><li>完成当天的学习和每日复习后，可以选择看中文拼写当天练过的词。</li><li>每日复习按本地日期安排。昨天背过的词进入今天的复习。未完成的复习会保留在待办。</li><li>上传 Word（.docx）、TXT 或直接粘贴单词笔记。词书、收藏、进度和计划保存在当前浏览器。</li><li>托福和 SAT 开源备考词表与例句来自 <a href="https://github.com/KyleBing/english-vocabulary/tree/731240a848dca14e2cf17510f384312b788863c1" target="_blank" rel="noopener">KyleBing/english-vocabulary</a>（<a href="data/VOCABULARY-LICENSE.txt" target="_blank" rel="noopener">BSD 许可</a>），释义结合 <a href="https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a" target="_blank" rel="noopener">ECDICT</a>（<a href="data/ECDICT-LICENSE.txt" target="_blank" rel="noopener">MIT 许可</a>）。</li><li>导入功能使用 <a href="vendor/fflate-LICENSE.txt" target="_blank" rel="noopener">fflate</a> 和 <a href="vendor/SheetJS-LICENSE.txt" target="_blank" rel="noopener">SheetJS Community Edition</a>。</li></ul>`);
   }
 
   function openGoal() {
@@ -1462,7 +1485,7 @@
       const previousBooks = new Map(customBooks.map(book => [book.id, book]));
       customBooks = books.map(visibleBook);
       state = readState();
-      if (session?.tasks.slice(session.index).some(({card}) => {
+      if (session && [...session.tasks.slice(session.index), ...session.retries].some(({card}) => {
         const book = getBook(card.deckId);
         return !isCurrentBookWord(card, book) || book.repairedAt !== previousBooks.get(card.deckId)?.repairedAt;
       })) {
