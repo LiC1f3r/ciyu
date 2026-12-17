@@ -168,9 +168,9 @@
     return `<button class="button primary" data-action="spell-start" data-id="${book.id}">开始拼写</button>`;
   }
 
-  function spellingPrompt(book, pending) {
+  function spellingPrompt(book, pending, nextNewWords) {
     return spellingReady(book, pending) ? `<p>今天的任务已完成。要练习拼写吗？</p>
-      <div class="result-actions">${spellingButton(book)}<button class="button outline" data-action="exit">暂不拼写</button></div>` : '';
+      <div class="result-actions">${spellingButton(book)}${nextNewWords}<button class="button outline" data-action="exit">暂不拼写</button></div>` : '';
   }
 
   function savedItems() {
@@ -192,6 +192,16 @@
   function remainingNewWords(book) {
     if (!book.words) return Math.max(0, book.count - bookStats(book.id).seen);
     return book.words.filter(word => canShowQuestion(word) && !state.records[itemKey(book.id, word)]).length;
+  }
+
+  function canContinueNewWords(book, today = savedPlanToday(book)) {
+    if (!book || book.needsRepair) return false;
+    if (today) return Boolean(today.started && !today.left && today.remaining);
+    return dailyCount() >= state.goal && remainingNewWords(book) > 0;
+  }
+
+  function continueNewWordsButton(book) {
+    return `<button class="button primary" data-action="start" data-id="${book.id}">继续背新词</button>`;
   }
 
   function studyFilter(id, pending) {
@@ -287,7 +297,7 @@
     return `<article class="deck-card ${book.kind}">
       <div class="deck-head"><span class="deck-badge ${book.kind}">${icon(book.icon)}</span><div><h3><a class="deck-name" href="#book/${book.id}">${safe(book.name)}</a></h3><p class="deck-type">${safe(book.category)} · ${number.format(count)} 词</p></div></div>
       <div class="deck-progress progress-track" role="progressbar" aria-label="${safe(book.name)}学习进度" aria-valuenow="${Math.min(seen, count)}" aria-valuemin="0" aria-valuemax="${count}"><span class="progress-fill" style="width:${percentage}%"></span></div>
-      <div class="deck-bottom"><span>已学 ${number.format(seen)} 词</span><button class="text-button" data-action="start" data-id="${book.id}">开始学习</button></div>
+      <div class="deck-bottom"><span>已学 ${number.format(seen)} 词</span><button class="text-button" data-action="start" data-id="${book.id}">${canContinueNewWords(book) ? '继续背新词' : '开始学习'}</button></div>
     </article>`;
   }
 
@@ -307,6 +317,7 @@
   function renderHome() {
     const book = activeBook();
     const plan = savedPlanToday(book);
+    const moreNewWords = canContinueNewWords(book, plan);
     const studied = plan?.learned ?? dailyCount();
     const target = plan?.target ?? state.goal;
     const {pending} = todayReviews();
@@ -320,7 +331,7 @@
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-content"><span class="hero-label">${richLabel('book', safe(book.name))}</span>
           <h2 id="hero-title">今天背单词</h2><p>每组最多 5 词，英语选中文和中文选英语各一次，听力选做。</p>
-          <div class="hero-actions"><button class="button primary" data-action="${plan ? 'plan-start' : 'start'}" data-id="${book.id}" ${plan && !plan.left ? 'disabled' : ''}>${richLabel('layers', plan ? (plan.left ? '开始今日新词' : '今日暂无新词待学') : '开始背词')}</button><a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '安排学习计划')}</a>
+          <div class="hero-actions">${moreNewWords ? continueNewWordsButton(book) : `<button class="button primary" data-action="${plan ? 'plan-start' : 'start'}" data-id="${book.id}" ${plan && !plan.left ? 'disabled' : ''}>${richLabel('layers', plan ? (plan.left ? '开始今日新词' : '今日暂无新词待学') : '开始背词')}</button>`}<a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '安排学习计划')}</a>
           ${listeningOption()}${spellingReady(book, pending) ? spellingButton(book) : ''}</div>
         </div><div class="hero-visual" aria-hidden="true"><img src="media/flashcards.webp" alt="" width="500" height="350"></div>
       </section>
@@ -395,7 +406,7 @@
     }
     const target = Math.min(remaining + learned, quota);
     const left = Math.min(remaining, Math.max(0, target - learned));
-    return {learned, target, left, message:!remaining ? '这本词书已学完。' : late ? `计划结束后还有 ${number.format(remaining)} 个新词。` : target ? `今日新词 ${learned} / ${target}` : '今天的日程没有安排新词。'};
+    return {started:true, learned, target, left, remaining, message:!remaining ? '这本词书已学完。' : late ? `计划结束后还有 ${number.format(remaining)} 个新词。` : target ? `今日新词 ${learned} / ${target}` : '今天的日程没有安排新词。'};
   }
 
   function savedPlanToday(book) {
@@ -442,6 +453,9 @@
     const history = planHistory(book.id, saved);
     const plan = studyPlan(book, draft, saved, history);
     const today = planToday(book, saved, plan, history);
+    const studyButton = today.left
+      ? `<button class="button primary" data-action="plan-start" data-id="${book.id}">开始今日新词</button>`
+      : canContinueNewWords(book, today) ? continueNewWordsButton(book) : '';
     const dailyField = document.querySelector('#plan-daily-field');
     const deadlineField = document.querySelector('#plan-deadline-field');
     dailyField.hidden = draft.mode !== 'daily';
@@ -457,7 +471,7 @@
       <dl><div><dt>剩余新词</dt><dd>${number.format(remaining)} <span>词</span></dd></div><div><dt>${draft.mode === 'deadline' ? '单日最多' : '每日新词'}</dt><dd>${plan?.days ? number.format(plan.daily) : '–'} <span>词</span></dd></div><div><dt>计划用时</dt><dd>${plan?.days ? number.format(plan.days) : '–'} <span>天</span></dd></div></dl>
       <p class="plan-finish">预计背完 <strong>${plan?.days ? planDate.format(plan.end * dayMs) : '–'}</strong></p>
       <p class="plan-note">日程按新词计算。已学词的复习会单独安排。</p></div>
-      ${saved ? `<div class="panel plan-today"><strong>${safe(today.message)}</strong>${today.left ? `<div class="practice-actions">${listeningOption()}<button class="button primary" data-action="plan-start" data-id="${book.id}">开始今日新词</button></div>` : ''}</div>` : ''}`;
+      ${saved ? `<div class="panel plan-today"><strong>${safe(today.message)}</strong>${studyButton ? `<div class="practice-actions">${listeningOption()}${studyButton}</div>` : ''}</div>` : ''}`;
     renderPlanCalendar(plan, history, Boolean(saved), today.target);
   }
 
@@ -514,7 +528,7 @@
     const personal = book.kind === 'personal';
     main.innerHTML = `<div class="subpage"><a class="text-button back-link" href="#library">${richLabel('books', '返回词书')}</a>
       <div class="panel detail-head"><div class="deck-head"><span class="deck-badge ${book.kind}">${icon(book.icon)}</span><div><h1>${safe(book.name)}</h1><p>${number.format(book.count)} 词 · 已学 ${number.format(stats.seen)} 词 · 今日待复习 ${number.format(due)} 词</p></div></div>
-      <div class="detail-actions"><button class="button primary" data-action="start" data-id="${book.id}">${richLabel('layers', '开始背词')}</button><a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '学习计划')}</a>${listeningOption()}</div>
+      <div class="detail-actions">${canContinueNewWords(book) ? continueNewWordsButton(book) : `<button class="button primary" data-action="start" data-id="${book.id}">${richLabel('layers', '开始背词')}</button>`}<a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '学习计划')}</a>${listeningOption()}</div>
       ${personal ? `<div class="practice-links"><button class="text-button" data-action="repair-book" data-id="${book.id}">用文件修复词书</button> <button class="text-button" data-action="remove-book" data-id="${book.id}">删除词书</button>${book.needsRepair ? '<p class="account-feedback" role="status">检测到旧版 Word 导入造成释义错位。请用修正版词书或原 Word 文件修复后再练习。</p>' : book.hiddenLabels ? `<p class="account-feedback">已跳过 ${number.format(book.hiddenLabels)} 个误导入的词性标签。可以用文件重新配对释义。</p>` : ''}</div>` : ''}</div>
       <section class="panel word-list ${personal ? 'note-list' : ''}"><div class="section-heading"><h2>${personal ? '词书笔记' : '词表'}</h2>${searchMarkup()}</div><div id="word-results"><p class="loading" role="status">正在打开词书…</p></div></section></div>`;
     try {
@@ -694,7 +708,8 @@
       }
       if (mode === 'smart' || mode === 'plan') {
         const today = savedPlanToday(book);
-        if (today) {
+        if (canContinueNewWords(book, today)) mode = 'extra';
+        else if (today) {
           if (!today.left) {
             alertUser(today.target ? '今天的计划已完成。' : today.message);
             return;
@@ -743,27 +758,30 @@
         }
       } else if (book) {
         const words = await bookWords(book);
-        const weak = mode === 'plan' ? [] : await resolveReviewWords(spacedReviewItems().filter(item => belongsToBook(item, id)));
+        const weak = mode === 'smart' ? await resolveReviewWords(spacedReviewItems().filter(item => belongsToBook(item, id))) : [];
         material = await studyMaterial([...words, ...weak.map(card => card.word)]);
         if (view !== currentView || session !== previousSession) return;
         changeState(next => { next.active = id; });
         const canPractice = studyFilter(id, mode === 'smart' ? todayReviews().pending : []);
         const eligible = words.map(word => material.entries.get(word)).filter(canPractice);
         const unseen = eligible.filter(word => !state.records[itemKey(id, word)]).map(word => ({deckId:id, word}));
-        const due = weak.flatMap(card => {
-          const word = material.entries.get(card.word);
-          return canPractice(word) ? [{...card, word}] : [];
-        });
-        const remainder = state.goal - dailyCount();
-        const batchSize = remainder > 0 ? remainder : state.goal;
-        queue = [...due, ...unseen].slice(0, batchSize);
-        if (mode === 'smart' && !queue.length) {
-          queue = eligible.map(word => ({deckId:id, word}))
-            .sort((a,b) => (state.records[itemKey(id, a.word)]?.last ?? 0) - (state.records[itemKey(id, b.word)]?.last ?? 0)).slice(0, batchSize);
-        }
         if (mode === 'plan') {
           const today = savedPlanToday(book);
           queue = unseen.slice(0, Math.min(today?.left ?? 0, 50));
+        } else if (mode === 'extra') {
+          queue = unseen.slice(0, practice.groupSize);
+        } else {
+          const due = weak.flatMap(card => {
+            const word = material.entries.get(card.word);
+            return canPractice(word) ? [{...card, word}] : [];
+          });
+          const remainder = state.goal - dailyCount();
+          const batchSize = remainder > 0 ? remainder : state.goal;
+          queue = [...due, ...unseen].slice(0, batchSize);
+          if (!queue.length) {
+            queue = eligible.map(word => ({deckId:id, word}))
+              .sort((a,b) => (state.records[itemKey(id, a.word)]?.last ?? 0) - (state.records[itemKey(id, b.word)]?.last ?? 0)).slice(0, batchSize);
+          }
         }
         title = book.name;
       }
@@ -898,7 +916,7 @@
     let alreadyReviewed = false;
     if (!changeState(next => {
       if (review && next.reviews[key]?.day >= day) { alreadyReviewed = true; return; }
-      if ((session.mode === 'smart' || session.mode === 'plan') && (next.daily[day]?.[key] & dailyReview.STUDY)) return;
+      if (['smart', 'plan', 'extra'].includes(session.mode) && (next.daily[day]?.[key] & dailyReview.STUDY)) return;
       const interval = scheduleFor(card, next.records);
       const first = next.records[key]?.first ?? next.records[key]?.last ?? now;
       const word = belongsToBook(card, card.deckId) ? [card.word[0]] : card.word;
@@ -974,15 +992,16 @@
   function renderSummary() {
     const {mode, id, queue, wrong} = session;
     const corrections = wrong.size ? ` · 重练答对 ${number.format(wrong.size)} 词` : '';
-    if (mode === 'spell') {
-      main.innerHTML = `<div class="study"><div class="panel empty"><span class="deck-badge">${icon('check')}</span><h1>拼写练习完成</h1><p>首轮拼对 ${queue.length - wrong.size} 词${corrections}</p><div class="result-actions"><button class="button primary" data-action="exit">结束拼写</button></div></div></div>`;
-      main.querySelector('[data-action="exit"]')?.focus({preventScroll:true});
-      return;
-    }
     state = readState();
     const book = getBook(id) ?? activeBook();
+    const nextNewWords = canContinueNewWords(book) ? continueNewWordsButton(book) : '';
+    if (mode === 'spell') {
+      main.innerHTML = `<div class="study"><div class="panel empty"><span class="deck-badge">${icon('check')}</span><h1>拼写练习完成</h1><p>首轮拼对 ${queue.length - wrong.size} 词${corrections}</p><div class="result-actions">${nextNewWords}<button class="button ${nextNewWords ? 'outline' : 'primary'}" data-action="exit">结束拼写</button></div></div></div>`;
+      main.querySelector('.result-actions .primary')?.focus({preventScroll:true});
+      return;
+    }
     const {pending, missing, done} = todayReviews();
-    const prompt = spellingPrompt(book, pending);
+    const prompt = spellingPrompt(book, pending, nextNewWords);
     let heading, result, actions;
     if (mode === 'review') {
       const failures = done.filter(item => item.failed).length;
@@ -1003,7 +1022,7 @@
         ${nextStudy}
         ${pending.length ? '<a class="button secondary" href="#review">去每日复习</a>' : ''}`;
     }
-    main.innerHTML = `<div class="study"><div class="panel empty"><span class="deck-badge">${icon('check')}</span><h1>${heading}</h1><p>${result}</p>${prompt || `<div class="result-actions">${actions}</div>`}</div></div>`;
+    main.innerHTML = `<div class="study"><div class="panel empty"><span class="deck-badge">${icon('check')}</span><h1>${heading}</h1><p>${result}</p>${prompt || `<div class="result-actions">${actions}${nextNewWords}</div>`}</div></div>`;
     main.querySelector('.result-actions .primary, .result-actions .outline')?.focus({preventScroll:true});
   }
 

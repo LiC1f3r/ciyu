@@ -163,5 +163,5 @@
     return result;
   }
 
-  window.wordLabPractice = {splitPronunciation, splitPhoneticEntry, definition, hasCommonMeaning, meaning, optionsPool, question, tasks, partNames, writtenPart};
+  window.wordLabPractice = {splitPronunciation, splitPhoneticEntry, definition, hasCommonMeaning, meaning, optionsPool, question, tasks, groupSize, partNames, writtenPart};
 })();
