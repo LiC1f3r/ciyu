@@ -20,7 +20,9 @@
   function isGrammarLabel(value, meaning = '') {
     const label = String(value ?? '').normalize('NFKC').trim().replace(/^[([【]\s*|\s*[)\]】]$/gu, '');
     if (/^(?:task|list)\s+\d+$/iu.test(label) && /(?:^|\n)序号\s*$/u.test(meaning)) return true;
-    if (/^ad$/iu.test(label)) return Boolean(meaning.trim()) && !/(?:广告|公元|advertis)/iu.test(meaning);
+    if (/^ad$/iu.test(label)) return !/(?:广告|公元|advertis)/iu.test(meaning);
+    // The TOEFL entry also means a combination, independently of the grammar label.
+    if (/^conjunction$/iu.test(label) && /联合|结合|同时发生/u.test(meaning)) return false;
     // Both “art” and “prep” are also English words in their own right.
     if (/^(?:art|prep)$/iu.test(label)) return /^(?:冠词|介词|article|preposition)[.。]?$/iu.test(meaning.trim());
     return grammarHead.test(label);

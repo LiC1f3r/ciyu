@@ -4452,7 +4452,7 @@ window.wordLabDecks.sat = [
 ["Aluminum","n. 铝","ə'lʊmɪnəm"],
 ["account for","对…负有责任；对…做出解释；说明……的原因；导致；（比例）占"],
 ["Phosphorus","n. 启明星, 金星, 磷, 磷光体","'fɑsfərəs"],
-["a. 灵巧的， 熟练的","n. 灵巧， 机敏","deks'teriti"],
+["dexterous","adj. 手巧的；动作灵活的；熟练的","ˈdekstərəs","The watchmaker repaired the tiny gears with dexterous fingers.","钟表匠用灵巧的手指修好了那些微小的齿轮。"],
 ["AluminumAl","n. 铝","ə'ljuːminəm"],
 ["anaerobic respiration","[化] 无氧呼吸\n[医] 乏氧呼吸"],
 ["artificial fertilization","n. 人工受精；[畜牧] 人工授精"],

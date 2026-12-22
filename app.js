@@ -229,7 +229,7 @@
 
   async function bookWords(book) {
     if (book.words) return book.words;
-    if (!window.wordLabDecks[book.id]) await loadScript(`data/${book.id}.js?v=2`);
+    if (!window.wordLabDecks[book.id]) await loadScript(`data/${book.id}.js?v=26`);
     return window.wordLabDecks[book.id];
   }
 
