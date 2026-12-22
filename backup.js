@@ -74,6 +74,30 @@
     return [...lines.values()].join('\n').slice(0, maxWordFieldLength);
   }
 
+  function mergeWords(previous, incoming) {
+    const words = new Map(previous.map(entry => [entry[0].toLowerCase(), entry]));
+    for (const item of incoming) {
+      const key = item[0].toLowerCase();
+      const existing = words.get(key);
+      if (!existing) { words.set(key, item); continue; }
+      const merged = Array.from({length:Math.max(existing.length,item.length)}, (_, index) => existing[index] || item[index] || '');
+      if (merged.length > 1) merged[1] = mergeDefinitions(existing, item);
+      if (existing[3] && existing[3] !== item[3]) merged[4] = existing[4] || '';
+      if (!existing[3] && item[3]) merged[4] = item[4] || '';
+      words.set(key, merged);
+    }
+    return [...words.values()];
+  }
+
+  function mergeBook(existing, incoming) {
+    if (!existing) return incoming;
+    const originalRepair = existing.repairedAt ?? 0;
+    const incomingRepair = incoming.repairedAt ?? 0;
+    if (incomingRepair !== originalRepair) return incomingRepair > originalRepair ? incoming : existing;
+    const words = mergeWords(existing.words, incoming.words);
+    return {...existing, count:words.length, words};
+  }
+
   function isReviewRecord(state, key, record, review) {
     const {REVIEW} = window.wordLabReview;
     if (state.daily[review.day]?.[key] !== REVIEW) return false;
@@ -95,24 +119,7 @@
   function merge(local, incoming) {
     const books = new Map(local.books.map(book => [book.id, book]));
     for (const book of incoming.books) {
-      if (!books.has(book.id)) { books.set(book.id, book); continue; }
-      const existing = books.get(book.id);
-      if ((book.repairedAt ?? 0) !== (existing.repairedAt ?? 0)) {
-        if ((book.repairedAt ?? 0) > (existing.repairedAt ?? 0)) books.set(book.id, book);
-        continue;
-      }
-      const words = new Map(existing.words.map(entry => [entry[0].toLowerCase(), entry]));
-      for (const item of book.words) {
-        const key = item[0].toLowerCase();
-        const previous = words.get(key);
-        if (!previous) { words.set(key, item); continue; }
-        const merged = Array.from({length:Math.max(previous.length,item.length)}, (_, index) => previous[index] || item[index] || '');
-        if (merged.length > 1) merged[1] = mergeDefinitions(previous, item);
-        if (previous[3] && previous[3] !== item[3]) merged[4] = previous[4] || '';
-        if (!previous[3] && item[3]) merged[4] = item[4] || '';
-        words.set(key, merged);
-      }
-      books.set(book.id, {...existing, count:words.size, words:[...words.values()]});
+      books.set(book.id, mergeBook(books.get(book.id), book));
     }
     const a = local.state, b = incoming.state;
     const present = a.active !== 'toefl' || a.goal !== 20 || local.books.length || [a.records,a.bookmarks,a.plans].some(items => Object.keys(items).length);
@@ -128,5 +135,5 @@
       planBook:bookExists(preferences.planBook) ? preferences.planBook : null, reviewStarted, records, bookmarks, daily, reviews, plans}};
   }
 
-  window.wordLabBackup = {create, parse, merge};
+  window.wordLabBackup = {create, parse, merge, mergeBook, mergeWords};
 })();

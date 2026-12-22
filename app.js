@@ -257,17 +257,32 @@
     } catch (error) { reject(error); }
   }).catch(() => null);
 
+  function addBookWords(book, entries) {
+    if (!book) throw new Error('这本词书已删除。');
+    const words = backup.mergeWords(book.words, entries);
+    if (words.length > 20000) throw new Error('每本词书最多 20,000 个词条。');
+    const previousCount = new Set(book.words.map(word => word[0].toLowerCase())).size;
+    return {book:{...book, words, count:words.length}, added:words.length - previousCount};
+  }
+
   async function bookStorage(method, value) {
     const db = await database;
     if (!db) {
       const key = 'ciyu-books-fallback';
       const books = JSON.parse(localStorage.getItem(key) || '[]');
       if (method === 'getAll') return books;
-      if (method === 'putMany') {
+      if (method === 'get') return books.find(book => book.id === value);
+      if (method === 'appendWords' || method === 'mergeMany') {
         const updated = new Map(books.map(book => [book.id, book]));
-        for (const book of value) updated.set(book.id, book);
+        let appended;
+        if (method === 'appendWords') {
+          appended = addBookWords(updated.get(value.id), value.entries);
+          updated.set(value.id, appended.book);
+        } else {
+          for (const book of value) updated.set(book.id, backup.mergeBook(updated.get(book.id), book));
+        }
         localStorage.setItem(key, JSON.stringify([...updated.values()]));
-        return;
+        return appended;
       }
       const changed = books.filter(book => book.id !== (value.id ?? value));
       if (method === 'put') changed.push(value);
@@ -275,12 +290,28 @@
       return;
     }
     return new Promise((resolve, reject) => {
-      const transaction = db.transaction('books', method === 'getAll' ? 'readonly' : 'readwrite');
+      const reading = method === 'getAll' || method === 'get';
+      const transaction = db.transaction('books', reading ? 'readonly' : 'readwrite');
       const store = transaction.objectStore('books');
-      let operation;
-      if (method === 'putMany') value.forEach(book => store.put(book));
-      else operation = method === 'getAll' ? store.getAll() : store[method](value);
-      transaction.oncomplete = () => resolve(operation?.result);
+      let operation, appended;
+      if (method === 'appendWords') {
+        operation = store.get(value.id);
+        operation.onsuccess = () => {
+          try {
+            appended = addBookWords(operation.result, value.entries);
+            store.put(appended.book);
+          } catch (error) {
+            reject(error);
+            transaction.abort();
+          }
+        };
+      } else if (method === 'mergeMany') {
+        for (const book of value) {
+          const existing = store.get(book.id);
+          existing.onsuccess = () => store.put(backup.mergeBook(existing.result, book));
+        }
+      } else operation = method === 'getAll' ? store.getAll() : store[method](value);
+      transaction.oncomplete = () => resolve(method === 'appendWords' ? appended : operation?.result);
       transaction.onabort = transaction.onerror = () => reject(transaction.error ?? operation?.error);
     });
   }
@@ -529,6 +560,7 @@
     main.innerHTML = `<div class="subpage"><a class="text-button back-link" href="#library">${richLabel('books', '返回词书')}</a>
       <div class="panel detail-head"><div class="deck-head"><span class="deck-badge ${book.kind}">${icon(book.icon)}</span><div><h1>${safe(book.name)}</h1><p>${number.format(book.count)} 词 · 已学 ${number.format(stats.seen)} 词 · 今日待复习 ${number.format(due)} 词</p></div></div>
       <div class="detail-actions">${canContinueNewWords(book) ? continueNewWordsButton(book) : `<button class="button primary" data-action="start" data-id="${book.id}">${richLabel('layers', '开始背词')}</button>`}<a class="button outline" href="#plan/${book.id}">${richLabel('calendar', '学习计划')}</a>${listeningOption()}</div>
+      <div class="practice-actions book-tools">${personal ? `<button class="button outline" data-action="add-words" data-id="${book.id}">${richLabel('plus', '添加新词')}</button>` : ''}<button class="button outline" data-action="download-book" data-id="${book.id}">下载词书</button></div>
       ${personal ? `<div class="practice-links"><button class="text-button" data-action="repair-book" data-id="${book.id}">用文件修复词书</button> <button class="text-button" data-action="remove-book" data-id="${book.id}">删除词书</button>${book.needsRepair ? '<p class="account-feedback" role="status">检测到旧版 Word 导入造成释义错位。请用修正版词书或原 Word 文件修复后再练习。</p>' : book.hiddenLabels ? `<p class="account-feedback">已跳过 ${number.format(book.hiddenLabels)} 个误导入的词性标签。可以用文件重新配对释义。</p>` : ''}</div>` : ''}</div>
       <section class="panel word-list ${personal ? 'note-list' : ''}"><div class="section-heading"><h2>${personal ? '词书笔记' : '词表'}</h2>${searchMarkup()}</div><div id="word-results"><p class="loading" role="status">正在打开词书…</p></div></section></div>`;
     try {
@@ -694,14 +726,14 @@
     window.scrollTo(0, 0);
   }
 
-  async function start(mode, id, button) {
+  async function start(mode, id, button, selectedWords) {
     if (button) button.disabled = true;
     const currentView = view;
     const previousSession = session;
     try {
       state = readState();
       const book = getBook(id);
-      if (book?.needsRepair && (mode === 'smart' || mode === 'plan')) {
+      if (book?.needsRepair && (mode === 'smart' || mode === 'plan' || mode === 'added')) {
         go(`book/${book.id}`);
         openImport(book.id);
         return;
@@ -765,7 +797,10 @@
         const canPractice = studyFilter(id, mode === 'smart' ? todayReviews().pending : []);
         const eligible = words.map(word => material.entries.get(word)).filter(canPractice);
         const unseen = eligible.filter(word => !state.records[itemKey(id, word)]).map(word => ({deckId:id, word}));
-        if (mode === 'plan') {
+        if (mode === 'added') {
+          queue = words.filter(word => selectedWords.has(word[0].toLowerCase()))
+            .map(word => material.entries.get(word)).filter(canShowQuestion).map(word => ({deckId:id, word}));
+        } else if (mode === 'plan') {
           const today = savedPlanToday(book);
           queue = unseen.slice(0, Math.min(today?.left ?? 0, 50));
         } else if (mode === 'extra') {
@@ -789,7 +824,8 @@
       const missing = material ? [...material.entries.values()].filter(word => !word).length : 0;
       if (!queue.length) {
         if (mode === 'review') renderReview();
-        if (missing) alertUser('待练词条缺少中文释义，暂时无法出题。');
+        if (mode === 'added') alertUser('已保存。补充中文释义后就能练习这些词。');
+        else if (missing) alertUser('待练词条缺少中文释义，暂时无法出题。');
         else if (mode === 'smart' && todayReviews().pending.some(card => card.deckId === id)) go('review');
         else if (mode !== 'review') alertUser('这本词书今天暂无可练的词。可以切换词书继续学习。');
         return;
@@ -813,7 +849,8 @@
         });
       }
       beginPractice({mode, id, title, pool:material.pool}, queue);
-      if (missing) alertUser(`${missing} 个词条缺少中文释义，已跳过。`);
+      const skipped = mode === 'added' ? selectedWords.size - queue.length : missing;
+      if (skipped) alertUser(`${skipped} 个词条缺少中文释义，已跳过。`);
     } catch (error) { alertUser(error.message); }
     finally { if (button?.isConnected) button.disabled = false; }
   }
@@ -916,7 +953,7 @@
     let alreadyReviewed = false;
     if (!changeState(next => {
       if (review && next.reviews[key]?.day >= day) { alreadyReviewed = true; return; }
-      if (['smart', 'plan', 'extra'].includes(session.mode) && (next.daily[day]?.[key] & dailyReview.STUDY)) return;
+      if (['smart', 'plan', 'extra', 'added'].includes(session.mode) && (next.daily[day]?.[key] & dailyReview.STUDY)) return;
       const interval = scheduleFor(card, next.records);
       const first = next.records[key]?.first ?? next.records[key]?.last ?? now;
       const word = belongsToBook(card, card.deckId) ? [card.word[0]] : card.word;
@@ -1045,7 +1082,7 @@
     const result = backup.merge(local, incoming);
     const oldBooks = new Map(local.books.map(book => [book.id, JSON.stringify(book)]));
     const changedBooks = result.books.filter(book => oldBooks.get(book.id) !== JSON.stringify(book));
-    await bookStorage('putMany', changedBooks);
+    await bookStorage('mergeMany', changedBooks);
     customBooks = (await bookStorage('getAll')).map(visibleBook);
     const saved = changeState(next => Object.assign(next, backup.merge({state:next, books:local.books}, incoming).state));
     if (changedBooks.length) announceBookChange();
@@ -1099,14 +1136,43 @@
     button.disabled = true;
     try {
       const data = await snapshot();
-      const url = URL.createObjectURL(new Blob([JSON.stringify(data)], {type:'application/json'}));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `词屿学习备份-${dateKey()}.json`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      downloadJson(data, `词屿学习备份-${dateKey()}.json`);
       alertUser('学习备份已生成');
     } catch { alertUser('暂时无法读取本机学习记录。'); }
+    finally { button.disabled = false; }
+  }
+
+  function downloadJson(data, filename, indent) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, indent)], {type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  async function downloadBook(id, button) {
+    const book = getBook(id);
+    if (!book) return;
+    button.disabled = true;
+    try {
+      const personal = book.kind === 'personal';
+      const stored = personal ? await bookStorage('get', id) : book;
+      if (!stored) { alertUser('这本词书已删除。'); return; }
+      const words = await bookWords(personal ? visibleBook(stored) : stored);
+      const data = {name:stored.name, words};
+      if (!personal) {
+        const licenses = ['VOCABULARY-LICENSE.txt', 'ECDICT-LICENSE.txt'];
+        data.licenses = await Promise.all(licenses.map(async file => {
+          const response = await fetch(`data/${file}`);
+          if (!response.ok) throw new Error('无法读取词书来源信息。');
+          return response.text();
+        }));
+      }
+      const filename = stored.name.replace(/[<>:"/\\|?*]/gu, '_').replace(/[. ]+$/u, '').slice(0, 110) || '词屿词书';
+      downloadJson(data, `${filename}.json`, 2);
+      alertUser('词书已生成，可用「导入词书」重新导入。');
+    } catch { alertUser('暂时无法下载这本词书，请稍后再试。'); }
     finally { button.disabled = false; }
   }
 
@@ -1235,6 +1301,48 @@
       const pasted = event.target.value.trim();
       if (!pasted) return;
       pasteTimeout = setTimeout(() => showImport(() => window.wordLabImport.readText(pasted)), 180);
+    });
+  }
+
+  function openAddWords(id) {
+    const book = getBook(id);
+    if (book?.kind !== 'personal') return;
+    openDialog('添加新词', `<form id="add-words-form"><p class="dialog-copy">添加到「${safe(book.name)}」。可以写一个词，也可以粘贴多行。只写英文时会尝试补充中文释义。</p>
+      <label class="field">单词和释义<textarea name="words" rows="4" maxlength="200000" spellcheck="false" required autofocus placeholder="resilient 有韧性的&#10;in hindsight 事后看来"></textarea></label>
+      <div class="error" id="add-words-error" role="status" hidden></div>
+      <div class="dialog-actions"><button type="button" class="button outline" data-action="close">取消</button><button type="submit" class="button outline">添加</button><button type="submit" value="practice" class="button primary">添加并练习</button></div></form>`);
+    const form = dialog.querySelector('#add-words-form');
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = form.elements.words;
+      const status = form.querySelector('#add-words-error');
+      const buttons = [...form.querySelectorAll('[type="submit"]')];
+      if (input.readOnly) return;
+      input.readOnly = true;
+      status.hidden = true;
+      buttons.forEach(button => { button.disabled = true; });
+      try {
+        const result = window.wordLabImport.readText(input.value);
+        await fillMeanings(result.words);
+        if (!form.isConnected || !dialog.open) return;
+        const saved = await bookStorage('appendWords', {id, entries:result.words});
+        customBooks = customBooks.map(item => item.id === id ? visibleBook(saved.book) : item);
+        announceBookChange();
+        const message = saved.added ? `已添加 ${number.format(saved.added)} 个新词。` : '已合并到词书中的现有词条。';
+        alertUser(message + (result.rejected ? `有 ${result.rejected} 条未能识别。` : ''));
+        if (!form.isConnected || !dialog.open) return;
+        dialog.close();
+        if (view.kind === 'book' && view.id === id) renderBook(id);
+        if (event.submitter?.value === 'practice') {
+          start('added', id, null, new Set(result.words.map(word => word[0].toLowerCase())));
+        }
+      } catch (error) {
+        status.textContent = error.message || '暂时无法添加单词，请稍后再试。';
+        status.hidden = false;
+      } finally {
+        input.readOnly = false;
+        buttons.forEach(button => { button.disabled = false; });
+      }
     });
   }
 
@@ -1374,6 +1482,8 @@
     const {action, id, index} = button.dataset;
     switch (action) {
       case 'import': openImport(); break;
+      case 'add-words': openAddWords(id); break;
+      case 'download-book': downloadBook(id, button); break;
       case 'repair-book': openImport(id); break;
       case 'about': openHelp(); break;
       case 'backup': openBackup(); break;
